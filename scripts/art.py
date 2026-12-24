@@ -240,7 +240,7 @@ def failover(theme):
     a.text(320, 333, "switch", 24, "accent", 750)
     shape(a, 388, 286, 300, 76, "good", 12, opacity=0.2)
     a.text(538, 333, "working again", 24)
-    a.parts.append(f'<path d="M256 24 V378" stroke="{a.c["soft"]}" stroke-width="2" stroke-dasharray="6 6"/>')
+    a.parts.append(f'<path d="M256 24 V230 M256 278 V378" stroke="{a.c["soft"]}" stroke-width="2" stroke-dasharray="6 6"/>')
     a.text(360, 408, "It sets the model and sends one continue message.", 22, "soft")
     return a
 

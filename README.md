@@ -19,7 +19,9 @@
 
 Keep a team of T3 Code agents working across several subscriptions. These local scripts move a thread to a plan with quota left when one runs low, keep track of who owns each task, and show what needs your attention. Routing, switching and monitoring make no model calls of their own.
 
-![Terminal recording: agent-route ranks plans by quota left, plan-failover previews moving two threads off a plan at 6 percent, and mate-status lists four roles](docs/assets/demo.gif)
+<p align="center">
+  <img alt="Terminal recording: agent-route ranks plans by quota left, plan-failover previews moving two threads off a plan at 6 percent, and mate-status lists four roles" src="docs/assets/demo.gif" width="720">
+</p>
 
 The recording runs the real commands, and [`scripts/demo/show.py`](scripts/demo/show.py) trims and aligns their output. The quota readings, threads and T3 app behind them are invented stand-ins.
 
