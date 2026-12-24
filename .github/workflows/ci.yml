@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Run test suite under isolated HOME
+        run: python3 tests/run_all.py
+      - name: Verify install.sh under isolated HOME
+        run: |
+          TMP_HOME=$(mktemp -d)
+          HOME="$TMP_HOME" ./install.sh
+          HOME="$TMP_HOME" "$TMP_HOME/.local/bin/agent-route" --kind review --difficulty medium
+      - name: Verify editable package install
+        run: python3 -m pip install -e .

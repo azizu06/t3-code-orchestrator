@@ -1,0 +1,12 @@
+{
+  "floors": {
+    "grok": 40,
+    "claude": 20
+  },
+  "excluded_native_models": {
+    "claudeAgent": [
+      "fable"
+    ]
+  },
+  "min_runway_seconds": 900
+}

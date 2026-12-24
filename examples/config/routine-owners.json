@@ -1,0 +1,36 @@
+{
+  "homes": ["launchd", "codex-app", "claude-app", "t3", "cloud"],
+  "launchd_ignore_prefixes": ["com.apple.", "com.example.ignored."],
+  "launchd_owned_prefixes": ["com.example.orchestrator."],
+  "cloud_max_age_days": 14,
+  "cloud": [
+    {
+      "name": "weekly-cloud-check",
+      "routine_id": "weekly-cloud-check",
+      "enabled": false,
+      "checked_at": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "routines": {
+    "plan-failover": {
+      "ai": false,
+      "expect": "one owner",
+      "launchd": ["com.example.orchestrator.plan-failover"]
+    },
+    "mate-watch": {
+      "ai": false,
+      "expect": "one owner",
+      "launchd": ["com.example.orchestrator.mate-watch"]
+    },
+    "daily-digest": {
+      "ai": true,
+      "expect": "one owner",
+      "t3": ["routine · daily-digest"]
+    },
+    "weekly-cloud-check": {
+      "ai": true,
+      "expect": "off",
+      "cloud": ["weekly-cloud-check"]
+    }
+  }
+}

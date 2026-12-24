@@ -1,0 +1,12 @@
+{
+  "thread": "mcp:00000000-0000-4000-8000-000000000001",
+  "ok_results": "digest",
+  "digest_hours": 12,
+  "notify_after_minutes": 30,
+  "timezone": "UTC",
+  "pause_file": null,
+  "quiet_windows_file": null,
+  "expected_skips": [
+    "Pause is active."
+  ]
+}

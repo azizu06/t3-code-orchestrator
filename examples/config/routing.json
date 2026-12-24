@@ -1,0 +1,160 @@
+{
+  "version": 1,
+  "kinds": {
+    "mechanical": {
+      "model": "haiku",
+      "when": "rote edit, rename, formatting, or small bounded check with direct pass/fail",
+      "codex_model": "gpt-6-luna"
+    },
+    "research": {
+      "model": "sonnet",
+      "when": "read-only investigation, code or log reading, extraction, or live web facts",
+      "escalate": {
+        "min_score": 4,
+        "model": "opus"
+      },
+      "codex_model": "gpt-6.2-sol"
+    },
+    "review": {
+      "model": "sonnet",
+      "when": "independent review against fixed criteria; produces findings only",
+      "codex_model": "gpt-6.2-sol"
+    },
+    "bounded-impl": {
+      "model": "sonnet",
+      "when": "bug fix with known root cause, or implementation against a failing test or spec",
+      "codex_model": "gpt-6.2-sol"
+    },
+    "engineering": {
+      "model": "opus",
+      "when": "multi-file engineering with automated checks and design judgment",
+      "codex_model": "gpt-6.2-sol"
+    },
+    "ui": {
+      "model": "opus",
+      "when": "user-facing UI or visual design work",
+      "codex_model": "gpt-6.2-sol"
+    },
+    "architecture": {
+      "model": "opus",
+      "when": "architecture, technical design, risky refactor, or hard debugging",
+      "codex_model": "gpt-6.2-sol"
+    },
+    "writing": {
+      "model": "opus",
+      "when": "human-facing prose, documentation, or messages",
+      "codex_model": "gpt-6.3-astra"
+    },
+    "fable": {
+      "model": "fable",
+      "when": "top-tier reasoning work above the opus tier",
+      "codex_model": null
+    },
+    "computer-use": {
+      "model": "opus",
+      "codex_model": "gpt-6.2-sol",
+      "when": "desktop GUI automation driven by computer use"
+    },
+    "image-gen": {
+      "model": null,
+      "codex_model": "gpt-6.2-sol",
+      "when": "image generation or editing via a Codex image tool",
+      "claude_refusal": "image generation has no Claude route"
+    }
+  },
+  "axes": {
+    "ambiguity": {
+      "low": 0,
+      "medium": 1,
+      "high": 2
+    },
+    "blast": {
+      "low": 0,
+      "medium": 1,
+      "high": 2
+    },
+    "check": {
+      "direct": 0,
+      "partial": 1,
+      "none": 2
+    }
+  },
+  "effort_by_score": {
+    "claude": {
+      "0": "low",
+      "1": "low",
+      "2": "medium",
+      "3": "medium",
+      "4": "high",
+      "5": "xhigh",
+      "6": "xhigh"
+    },
+    "codex": {
+      "0": "low",
+      "1": "medium",
+      "2": "medium",
+      "3": "medium",
+      "4": "high",
+      "5": "xhigh",
+      "6": "xhigh"
+    }
+  },
+  "codex": {
+    "high_blast_models": {
+      "gpt-6-luna": "gpt-6.2-sol"
+    },
+    "supported_efforts": {
+      "gpt-6-luna": ["low", "medium", "high", "xhigh"],
+      "gpt-6.2-sol": ["low", "medium", "high", "xhigh"],
+      "gpt-6.3-astra": ["low", "medium", "high"]
+    }
+  },
+  "codex_first": {
+    "kinds": ["mechanical", "research", "review", "bounded-impl"],
+    "exempt_ambiguity": ["high"],
+    "override_marker": "CLAUDE-BECAUSE:"
+  },
+  "top_tier": {
+    "claude_model": "fable",
+    "codex_model": "gpt-6.3-astra",
+    "kinds": ["research", "review", "bounded-impl", "engineering", "ui", "architecture", "writing", "computer-use"],
+    "architecture_min_score": 5,
+    "max_effort": "high"
+  },
+  "providers": {
+    "tier_by_claude_model": {
+      "haiku": "easy",
+      "sonnet": "medium",
+      "opus": "hard",
+      "fable": "top"
+    },
+    "rules": {
+      "easy": "The task is easy and bounded",
+      "medium": "Ordinary defined work of medium difficulty",
+      "hard": "The task is genuinely hard or ambiguous",
+      "top": "The task is harder than the Opus tier"
+    },
+    "writing_tiers": {
+      "codex": "top",
+      "agy": "hard",
+      "grok": "hard"
+    },
+    "only": {
+      "fable": ["claude"],
+      "image-gen": ["codex"],
+      "computer-use": ["claude", "codex"]
+    },
+    "min_runway_seconds": 7200,
+    "max_live": {
+      "agy": 1
+    },
+    "launch": {
+      "claude": "Claude worker",
+      "codex": "agent-dispatch",
+      "agy": "plan-worker or T3 antigravity thread",
+      "grok": "plan-worker or T3 Grok Build thread",
+      "devin": "agent-dispatch (Devin CLI)",
+      "devin_claude": "T3 delegate_task (acpRegistry_devin)"
+    }
+  }
+}

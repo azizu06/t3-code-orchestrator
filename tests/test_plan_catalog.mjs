@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { supports, goalStatus, threadShape, maySwitch, queueReport } from '../js/plan-catalog.mjs';
+
+const model = {
+  id: 'example',
+  options: [
+    { id: 'fastMode', values: [false, true] },
+    { id: 'effort', values: ['low', 'high'] },
+  ],
+};
+const provider = { providerInstanceId: 'p', driverKind: 'driver', constraints: [], models: [model] };
+const target = {
+  instanceId: 'p',
+  model: 'example',
+  options: [
+    { id: 'fastMode', value: false },
+    { id: 'effort', value: 'high' },
+  ],
+};
+const valid = (providers, selection = target) => supports(providers, selection, 'driver');
+assert.equal(valid([provider]), true);
+for (const items of [
+  [],
+  [provider, provider],
+  [null],
+  [{ ...provider, driverKind: 'other' }],
+  [{ ...provider, constraints: ['disabled'] }],
+  [{ ...provider, models: [] }],
+  [{ ...provider, models: [model, model] }],
+  [{ ...provider, models: [{ ...model, options: [] }] }],
+  [{ ...provider, constraints: null }],
+]) {
+  assert.equal(valid(items), false);
+}
+for (const options of [
+  [{ id: 'fastMode', value: 0 }],
+  [{ id: 'effort', value: 'max' }],
+  [null],
+  [...target.options, ...target.options],
+  { bad: true },
+  [{ id: 'unrecognized', value: 'a' }],
+]) {
+  assert.equal(valid([provider], { ...target, options }), false);
+}
+assert.equal(supports([provider], target, undefined), false);
+
+const db = new DatabaseSync(':memory:');
+db.exec(`CREATE TABLE orchestration_v2_projection_threads(thread_id,active_provider_thread_id);
+CREATE TABLE orchestration_v2_projection_provider_threads(thread_id,provider_thread_id,payload_json);
+INSERT INTO orchestration_v2_projection_threads VALUES ('t','p');
+INSERT INTO orchestration_v2_projection_provider_threads VALUES ('t','old','{"goal":{"status":"paused"}}');`);
+assert.throws(() => goalStatus(db, 't'));
+assert.throws(() => goalStatus(db, 'missing'));
+db.exec("INSERT INTO orchestration_v2_projection_provider_threads VALUES ('t','p','{}')");
+assert.equal(goalStatus(db, 't'), null);
+for (const status of ['active', 'paused', 'complete', 'usage_limited', 'blocked', 'budget_limited']) {
+  db.prepare(
+    "UPDATE orchestration_v2_projection_provider_threads SET payload_json=? WHERE provider_thread_id='p'",
+  ).run(JSON.stringify({ goal: { status } }));
+  assert.equal(goalStatus(db, 't'), status);
+}
+db.exec(`UPDATE orchestration_v2_projection_provider_threads SET payload_json='{"goal":{}}'`);
+assert.throws(() => goalStatus(db, 't'));
+db.close();
+
+const ready = {
+  status: 'completed',
+  activeRunId: null,
+  latestRunId: 'r',
+  pendingRequestCount: 0,
+  archived: false,
+  settled: false,
+  snoozed: false,
+};
+assert.equal(maySwitch(ready), true);
+for (const key of Object.keys(ready)) {
+  const partial = { ...ready };
+  delete partial[key];
+  assert.equal(threadShape(partial), false, key);
+  assert.equal(maySwitch(partial), false, key);
+}
+for (const extra of [
+  { pendingRequestCount: 1 },
+  { pendingRequestCount: false },
+  { settled: true },
+  { snoozed: true },
+  { archived: true },
+  { waitingForInput: true },
+  { readOnly: true },
+  { activeRunId: 'a' },
+  { blockedOnThreadWait: true },
+  { pendingBackgroundTasks: [{ taskId: 't', awaited: true }] },
+  { pendingBackgroundTasks: [{}] },
+  { pendingBackgroundTasks: 'changed' },
+  { status: 'new_status' },
+]) {
+  assert.equal(maySwitch({ ...ready, ...extra }), false);
+}
+
+const report = {
+  threadId: 'mcp:00000000-0000-4000-8000-000000000001',
+  key: 'a'.repeat(24),
+  message: 'report',
+  operation: 'report',
+};
+const readyHub = {
+  threadId: report.threadId,
+  archived: false,
+  snoozed: false,
+  settled: false,
+  pendingRequestCount: 0,
+  status: 'running',
+  activeRunId: 'run',
+  latestRunId: 'run',
+};
+function exerciseReport(thread, delivery = 'queued', request = report) {
+  const calls = [];
+  function* call(name, args) {
+    calls.push([name, args]);
+    if (name === 't3_thread_read') return { thread };
+    assert.equal(name, 't3_thread_send');
+    assert.deepEqual(args, {
+      threadId: report.threadId,
+      mode: 'queue',
+      message: report.message,
+      clientRequestId: report.key,
+    });
+    return { threadId: report.threadId, delivery, messageId: 'message', runId: 'new' };
+  }
+  const result = queueReport(call, request).next().value;
+  return { result, calls };
+}
+for (const change of [
+  { pendingRequestCount: 1 },
+  { waitingForInput: true },
+  { snoozed: true },
+  { archived: true },
+  { readOnly: true },
+  { threadId: 'mcp:00000000-0000-4000-8000-000000000002' },
+  { pendingRequestCount: null },
+]) {
+  const { calls, result } = exerciseReport({ ...readyHub, ...change });
+  assert.equal(calls.length, 1);
+  assert.equal(result.outcome, 'deferred');
+}
+assert.equal(exerciseReport(readyHub).result.messageId, 'message');
+assert.equal(exerciseReport(readyHub, 'started').result.outcome, 'queued');
+assert.throws(() => exerciseReport(readyHub, 'answered'));
+assert.throws(() => exerciseReport(readyHub, 'steered'));
+assert.equal(
+  exerciseReport(readyHub, 'queued', { ...report, operation: 'reportCheck' }).calls.length,
+  1,
+);
+console.log('plan-catalog checks passed');

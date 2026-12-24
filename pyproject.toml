@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "t3-code-orchestrator"
+version = "0.1.0"
+description = "Unofficial local orchestration, quota failover, handoff ledger, and monitoring layer for T3 Code."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+agent-dispatch = "t3_orchestrator.route_worker:main"
+agent-route = "t3_orchestrator.route:main"
+crew-batch = "t3_orchestrator.crew_batch:main"
+mate-message = "t3_orchestrator.mate_message:main"
+mate-recovery = "t3_orchestrator.crew_recovery:main"
+mate-status = "t3_orchestrator.mate_status:main"
+plan-failover = "t3_orchestrator.plan_failover:main"
+plan-worker = "t3_orchestrator.plan_worker:main"
+prompt-intake = "t3_orchestrator.intake:main"
+routine-group = "t3_orchestrator.routine_group:main"
+routine-host = "t3_orchestrator.routine_host:main"
+routine-owners = "t3_orchestrator.routine_owners:main"
+t3-delegate-guard = "t3_orchestrator.delegate_guard:main"
+t3-hub-deliver = "t3_orchestrator.hub_deliver:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
