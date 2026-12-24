@@ -39,7 +39,7 @@ class Art:
         middle = x + w / 2
         if detail:
             self.text(middle, y + h / 2 - 5, title, 24, title_color, 650)
-            self.text(middle, y + h / 2 + 24, detail, 19, "soft")
+            self.text(middle, y + h / 2 + 24, detail, 22, "soft")
         else:
             self.text(middle, y + h / 2 + 8, title, 24, title_color, 650)
 
@@ -100,7 +100,7 @@ def team(theme):
         a.arrow(x + 95, 238, x + 95, 286, "line")
         for j in range(3):
             a.box(x + 22 + j * 54, 292, 40, 40)
-    a.text(360, 362, "Crew Mates", 20, "soft")
+    a.text(360, 362, "Crew Mates", 22, "soft")
     return a
 
 
@@ -137,7 +137,7 @@ def architecture(theme):
     a.card(260, 30, 200, 60, "You")
     a.arrow(360, 94, 360, 132)
     a.box(30, 138, 660, 330, "line", "bg")
-    a.text(50, 172, "T3 Code", 20, "soft", 700, anchor="start")
+    a.text(50, 172, "T3 Code", 22, "soft", 700, anchor="start")
     a.card(240, 158, 240, 72, "Hub", stroke="accent", title_color="accent")
     for i, name in enumerate(("backend", "frontend", "ops")):
         x = 54 + i * 214
@@ -147,11 +147,11 @@ def architecture(theme):
         a.card(x, 402, 184, 48, "Crew Mates")
     a.arrow(360, 474, 360, 524, dashed=True)
     a.arrow(360, 524, 360, 474, dashed=True)
-    a.text(388, 505, "read, queue, set model", 19, "soft", anchor="start")
-    a.text(360, 562, "Local scripts, no model calls", 24, "text", 700)
+    a.text(388, 505, "read, queue, set model", 22, "soft", anchor="start")
+    a.text(360, 562, "Local control scripts", 24, "text", 700)
     a.card(40, 586, 310, 70, "Route", "agent-route, delegate guard")
     a.card(370, 586, 310, 70, "Switch plans", "plan-failover")
-    a.card(40, 670, 310, 70, "Hand off", "mate-message, hub deliver")
+    a.card(40, 670, 310, 70, "Hand off", "mate-message, t3-hub-deliver")
     a.card(370, 670, 310, 70, "Audit", "mate-status, mate-recovery")
     return a
 

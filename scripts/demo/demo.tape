@@ -1,9 +1,9 @@
 Output docs/assets/demo.gif
 
 Set Shell "bash"
-Set FontSize 20
-Set Width 1000
-Set Height 470
+Set FontSize 22
+Set Width 860
+Set Height 520
 Set Padding 24
 Set Theme "Catppuccin Mocha"
 Set TypingSpeed 35ms
@@ -32,6 +32,6 @@ Type "clear"
 Enter
 Type "# check the whole team"
 Enter
-Type `mate-status | jq -r '.roles | to_entries[] | "\(.key)\t\(.value.provider)\t\(.value.model)\t\(.value.latest)"' | column -t`
+Type `mate-status | jq -r '.roles|to_entries[]|"\(.key) \(.value.model) \(.value.latest)"' | column -t`
 Enter
 Sleep 5s
