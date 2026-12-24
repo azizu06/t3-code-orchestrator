@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fit real command output into the README recording.
 
-Reads a command's output on stdin and prints a narrower view of it. It only picks
-and aligns fields that are in the output.
+Reads a command's output on stdin and prints a shorter, narrower view of it. Every
+value comes from that output.
 """
 import json
 import re
@@ -14,7 +14,7 @@ def route(text):
         match = re.match(r"(\d) (\S+) (\S+) .*left=(\d+)%", line)
         if match:
             rank, name, model, left = match.groups()
-            print(f"{rank}  {name:8}{model:24}{left:>3}% left")
+            print(f"{rank}  {name:8}{model:21}{left:>3}% left")
         elif line.startswith("tier="):
             print(line)
 
@@ -33,9 +33,9 @@ def failover(text):
 
 def status(text):
     data = json.loads(text)
-    print(f"{'role':10}{'model':24}latest turn")
+    print(f"{'role':10}{'model':23}latest")
     for role, row in data["roles"].items():
-        print(f"{role:10}{row['model']:24}{row['latest']}")
+        print(f"{role:10}{row['model']:23}{row['latest']}")
     print(f"alerts: {', '.join(data['alerts']) or 'none'}")
 
 

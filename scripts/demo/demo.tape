@@ -1,9 +1,9 @@
 Output docs/assets/demo.gif
 
 Set Shell "bash"
-Set FontSize 22
+Set FontSize 24
 Set Width 720
-Set Height 380
+Set Height 400
 Set Padding 24
 Set WindowBar Colorful
 Set WindowBarSize 44

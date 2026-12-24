@@ -20,10 +20,10 @@
 Keep a team of T3 Code agents working across several subscriptions. These local scripts move a thread to a plan with quota left when one runs low, keep track of who owns each task, and show what needs your attention. Routing, switching and monitoring make no model calls of their own.
 
 <p align="center">
-  <img alt="Terminal recording: agent-route ranks plans by quota left, plan-failover previews moving two threads off a plan at 6 percent, and mate-status lists four roles" src="docs/assets/demo.gif" width="720">
+  <img alt="Terminal recording: agent-route ranks eligible plans and shows the quota left on each, plan-failover previews moving two threads off a plan at 6 percent, and mate-status lists four roles" src="docs/assets/demo.gif" width="720">
 </p>
 
-The recording runs the real commands, and [`scripts/demo/show.py`](scripts/demo/show.py) trims and aligns their output. The quota readings, threads and T3 app behind them are invented stand-ins.
+The recording runs the real commands, and [`scripts/demo/show.py`](scripts/demo/show.py) shortens and reformats their output. The quota readings, threads and T3 app behind them are invented stand-ins.
 
 ## Switch plans before the team stalls
 
@@ -63,7 +63,7 @@ You talk to one Hub thread, which hands each area of work to a long-lived Second
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/recovery-dark.svg">
-  <img alt="Alerts by role: hub human turn waiting, backend pending input, frontend check latest turn, ops check crew delivery." src="docs/assets/recovery-light.svg" width="720">
+  <img alt="Example mate-status alerts: human turn waiting hub, pending input backend, check latest turn frontend, check crew delivery ops." src="docs/assets/recovery-light.svg" width="720">
 </picture>
 </p>
 
@@ -94,9 +94,9 @@ When a plan hits its limit:
 | | T3 Code 0.1.17 | With the orchestrator |
 | --- | --- | --- |
 | A plan runs out | You switch the model | Switches on its own once you [enable and schedule it](docs/operations.md) |
-| Choosing a plan for a job | You choose | `agent-route --pick` ranks them by live quota |
+| Choosing a plan for a job | You choose | `agent-route --pick` ranks them using live quota |
 | Delegation checks | No quota-floor hook | An optional [pre-tool hook](docs/operations.md#delegation-hook) rejects bad targets and spent plans |
-| Work sent between threads | Messages | Messages with a ledger entry and evidence |
+| Work sent between threads | Messages | `mate-message` logs each task, and a DONE needs evidence |
 | Scheduled jobs | T3 scheduled tasks | Also checks no job runs in two schedulers |
 
 ## Quick start
@@ -105,7 +105,8 @@ When a plan hits its limit:
 git clone https://github.com/azizu06/t3-code-orchestrator.git
 cd t3-code-orchestrator
 ./install.sh
-~/.local/bin/agent-route --kind review --difficulty medium
+~/.local/bin/agent-route \
+  --kind review --difficulty medium
 ```
 
 The last command prints a model and effort for a review job, with no setup needed. `install.sh` links the commands into `~/.local/bin` from your clone and won't overwrite ones you already have, so keep the clone and put that folder on your `PATH`. To connect your own threads and turn on switching, follow [Running it live](docs/operations.md).

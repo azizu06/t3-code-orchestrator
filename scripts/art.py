@@ -31,6 +31,7 @@ class Art:
                           f'fill="{self.c[fill]}" stroke="{self.c[stroke]}" stroke-width="2"/>')
 
     def text(self, x, y, value, size=24, color="text", weight=400, font=SANS, anchor="middle"):
+        size = max(size, 24)  # smaller text is unreadable on a phone
         self.parts.append(f'<text x="{x}" y="{y}" font-family="{font}" font-size="{size}" '
                           f'font-weight="{weight}" fill="{self.c[color]}" text-anchor="{anchor}">{escape(value)}</text>')
 
@@ -164,7 +165,7 @@ def team(theme):
 
 
 def handoffs(theme):
-    a = Art(theme, 720, 520, "A task timeline: reserved in the local ledger, sent from the Hub to backend, "
+    a = Art(theme, 720, 545, "A task timeline: reserved in the local ledger, sent from the Hub to backend, "
                              "then reported done with an evidence line.")
     a.parts.append(f'<path d="M52 56 V420" stroke="{a.c["line"]}" stroke-width="4"/>')
     dot(a, 52, 56, "accent", 11)
@@ -184,19 +185,17 @@ def handoffs(theme):
 
 
 def recovery(theme):
-    a = Art(theme, 720, 390, "A status panel of alerts by role: hub human turn waiting, backend pending input, "
-                             "frontend check latest turn, ops check crew delivery.")
+    a = Art(theme, 720, 390, "Example mate-status alerts: human turn waiting hub, pending input backend, "
+                             "check latest turn frontend, check crew delivery ops.")
     shape(a, 20, 20, 680, 350, "card", 16, "line")
-    a.text(48, 66, "mate-status", 26, weight=700, font=MONO, anchor="start")
-    a.text(672, 66, "4 need you", 24, "warn", 750, anchor="end")
+    a.text(48, 66, "Example alerts", 28, weight=750, anchor="start")
     a.parts.append(f'<path d="M20 90 H700" stroke="{a.c["line"]}" stroke-width="2"/>')
-    for i, (role, alert) in enumerate((("hub", "human turn waiting"), ("backend", "pending input"),
-                                       ("frontend", "check latest turn"), ("ops", "check crew delivery"))):
+    for i, alert in enumerate(("human turn waiting hub", "pending input backend",
+                               "check latest turn frontend", "check crew delivery ops")):
         y = 112 + i * 64
-        dot(a, 56, y + 22, "warn")
-        a.text(80, y + 31, role, 26, weight=700, anchor="start")
-        shape(a, 260, y, 412, 44, "warn", 22, opacity=0.14)
-        a.text(466, y + 30, alert, 23, "text", 600, MONO)
+        shape(a, 48, y, 624, 44, "warn", 22, opacity=0.14)
+        dot(a, 80, y + 22, "warn")
+        a.text(108, y + 31, alert, 26, "text", 600, MONO, "start")
     return a
 
 
