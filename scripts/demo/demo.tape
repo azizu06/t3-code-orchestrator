@@ -3,7 +3,7 @@ Output docs/assets/demo.gif
 Set Shell "bash"
 Set FontSize 20
 Set Width 1000
-Set Height 620
+Set Height 470
 Set Padding 24
 Set Theme "Catppuccin Mocha"
 Set TypingSpeed 35ms
@@ -16,7 +16,7 @@ Show
 
 Type "# pick a plan for the next review job"
 Enter
-Type "agent-route --pick --kind review --difficulty medium | head -5 | sed 's/ via .*//'"
+Type `agent-route --pick --kind review --difficulty medium | head -5 | cut -d' ' -f1-6`
 Enter
 Sleep 4s
 

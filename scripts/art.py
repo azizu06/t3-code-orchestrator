@@ -71,8 +71,8 @@ def banner(theme, width, height, label):
     top = (height - 420) / 2
     mark(a, width / 2, top + 98, 40)
     a.text(width / 2, top + 232, "t3-code-orchestrator", 76, weight=750, font=MONO)
-    a.text(width / 2, top + 296, "Keep your T3 Code agent team working when a plan runs out.", 34, "soft")
-    a.text(width / 2, top + 362, "Plan switching  ·  Hub and teams  ·  Tracked handoffs  ·  Recovery", 26, "accent", 600)
+    a.text(width / 2, top + 296, "Keep your T3 Code agent team working when a plan runs out.", 40, "soft")
+    a.text(width / 2, top + 362, "Plan switching  ·  Hub and teams  ·  Tracked handoffs  ·  Recovery", 31, "accent", 600)
     return a
 
 
