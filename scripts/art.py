@@ -76,99 +76,172 @@ def banner(theme, width, height, label):
     return a
 
 
+def shape(a, x, y, w, h, fill, rx=10, stroke=None, opacity=1):
+    edge = f' stroke="{a.c[stroke]}" stroke-width="2"' if stroke else ""
+    a.parts.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{a.c[fill]}" '
+                   f'fill-opacity="{opacity}"{edge}/>')
+
+
+def dot(a, x, y, color, r=8):
+    a.parts.append(f'<circle cx="{x}" cy="{y}" r="{r}" fill="{a.c[color]}"/>')
+
+
+def plan(a, x, y, w, name, left, color):
+    """A plan chip with its quota meter underneath."""
+    shape(a, x, y, w, 62, "bg", stroke=color)
+    a.text(x + 14, y + 30, name, 22, weight=650, anchor="start")
+    a.text(x + w - 14, y + 30, f"{left}%", 22, color, 750, anchor="end")
+    shape(a, x + 14, y + 42, w - 28, 8, "line", 4)
+    shape(a, x + 14, y + 42, max(8, (w - 28) * left / 100), 8, color, 4)
+
+
 def hero(theme):
-    return banner(theme, 1200, 420, "t3-code-orchestrator: keep your T3 Code agent team working when a plan runs out")
+    a = Art(theme, 720, 688, "t3-code-orchestrator keeps your T3 Code agent team working when a plan runs out. "
+                             "The Hub and backend threads move off a plan with 6 percent left, "
+                             "while frontend and ops keep theirs.")
+    mark(a, 62, 58, 24)
+    a.text(112, 74, "t3-code-orchestrator", 46, weight=750, font=MONO, anchor="start")
+    a.text(360, 136, "Keep your T3 Code agent team working", 30, "soft")
+    a.text(360, 174, "when a plan runs out.", 30, "soft")
+    shape(a, 24, 208, 672, 456, "card", 18, "line")
+    for i, color in enumerate(("warn", "soft", "good")):
+        dot(a, 52 + i * 24, 236, color, 7)
+    a.text(672, 244, "your team", 22, "soft", anchor="end")
+    a.parts.append(f'<path d="M24 264 H696" stroke="{a.c["line"]}" stroke-width="2"/>')
+    rows = (("Hub", ("Claude", 6), ("Devin", 88)), ("backend", ("Claude", 6), ("Antigravity", 64)),
+            ("frontend", ("Codex", 71), None), ("ops", ("Devin", 88), None))
+    for i, (name, now, then) in enumerate(rows):
+        y = 282 + i * 94
+        if then:
+            shape(a, 36, y - 6, 648, 84, "accent", 12, opacity=0.12)
+        a.text(54, y + 44, name, 28, weight=750, anchor="start")
+        if then:
+            plan(a, 196, y + 5, 178, now[0], now[1], "warn")
+            a.arrow(386, y + 36, 434, y + 36)
+            plan(a, 446, y + 5, 224, then[0], then[1], "good")
+        else:
+            plan(a, 196, y + 5, 178, now[0], now[1], "good")
+            a.text(446, y + 44, "stays put", 24, "soft", anchor="start")
+    return a
 
 
 def switching(theme):
-    a = Art(theme, 720, 300, "A thread on a plan with 6 percent left moves to a plan with 88 percent left")
-    a.card(40, 70, 250, 130, "Claude", "6% left", "warn", "warn")
-    a.card(430, 70, 250, 130, "Devin", "88% left", "good", "good")
-    a.arrow(300, 135, 418, 135)
-    a.text(360, 115, "switch", 21, "accent", 650)
-    a.text(360, 258, "plan-failover --dry-run shows the move first", 21, "soft", font=MONO)
+    a = Art(theme, 720, 420, "Quota left per plan: Claude 6 percent, Devin 88, Codex 71, Antigravity 64, Grok 92. "
+                             "The Hub moves to Devin and backend moves to Antigravity.")
+    a.text(36, 54, "Quota left", 28, weight=750, anchor="start")
+    plans = (("Claude", 6, "warn", "running low"), ("Devin", 88, "good", "Hub moves in"),
+             ("Codex", 71, "soft", ""), ("Antigravity", 64, "good", "backend moves in"), ("Grok", 92, "soft", ""))
+    for i, (name, left, color, note) in enumerate(plans):
+        y = 86 + i * 64
+        a.text(36, y + 30, name, 24, weight=650, anchor="start")
+        shape(a, 192, y + 10, 214, 24, "line", 12)
+        shape(a, 192, y + 10, max(24, 214 * left / 100), 24, color, 12)
+        a.text(478, y + 30, f"{left}%", 24, color, 750, anchor="end")
+        if note:
+            a.text(500, y + 30, note, 22, color, 650, anchor="start")
     return a
 
 
 def team(theme):
-    a = Art(theme, 720, 380, "One Hub thread sends work to three Second Mate threads, each with Crew Mates")
-    a.card(260, 30, 200, 70, "Hub", stroke="accent", title_color="accent")
-    for i, name in enumerate(("backend", "frontend", "ops")):
-        x = 40 + i * 225
-        a.arrow(360, 104, x + 95, 158)
-        a.card(x, 164, 190, 70, name)
-        a.arrow(x + 95, 238, x + 95, 286, "line")
-        for j in range(3):
-            a.box(x + 22 + j * 54, 292, 40, 40)
-    a.text(360, 362, "Crew Mates", 22, "soft")
+    a = Art(theme, 720, 470, "You talk to one Hub thread. It hands work to the backend, frontend and ops "
+                             "Second Mate threads, and each splits it across Crew Mate workers.")
+    a.card(260, 24, 200, 60, "You")
+    a.arrow(360, 88, 360, 118)
+    a.card(240, 124, 240, 64, "Hub", stroke="accent", title_color="accent")
+    groups = (("backend", ("fix bug", "run tests")), ("frontend", ("build page", "review")),
+              ("ops", ("check logs", "deploy")))
+    for i, (name, jobs) in enumerate(groups):
+        x = 36 + i * 222
+        a.arrow(360, 192, x + 102, 242)
+        a.card(x, 248, 204, 64, name)
+        a.arrow(x + 102, 316, x + 102, 340, "line")
+        for j, job in enumerate(jobs):
+            y = 346 + j * 54
+            shape(a, x + 12, y, 180, 44, "bg", 22, "line")
+            dot(a, x + 36, y + 22, "accent", 6)
+            a.text(x + 54, y + 30, job, 22, "soft", anchor="start")
     return a
 
 
 def handoffs(theme):
-    a = Art(theme, 720, 300, "A TASK goes from Hub to Second Mate, a DONE report with evidence comes back, "
-                             "and both are recorded in a local ledger")
-    a.card(40, 50, 210, 90, "Hub")
-    a.card(470, 50, 210, 90, "Second Mate")
-    a.arrow(258, 74, 462, 74)
-    a.text(360, 60, "TASK", 20, "accent", 700, MONO)
-    a.arrow(462, 118, 258, 118, "good")
-    a.text(360, 146, "DONE + Evidence", 20, "good", 700, MONO)
-    a.arrow(360, 162, 360, 200, "line")
-    a.card(210, 204, 300, 70, "SQLite ledger")
+    a = Art(theme, 720, 520, "A task timeline: reserved in the local ledger, sent from the Hub to backend, "
+                             "then reported done with an evidence line.")
+    a.parts.append(f'<path d="M52 56 V420" stroke="{a.c["line"]}" stroke-width="4"/>')
+    dot(a, 52, 56, "accent", 11)
+    a.text(84, 52, "Reserved in the ledger", 26, weight=750, anchor="start")
+    a.text(84, 86, "checkout-bug, owned by backend", 22, "soft", anchor="start")
+    for y, color, head, body in (
+        (124, "accent", "[hub] TASK: [id=checkout-bug]", ("Fix the double charge", "on payment retry.")),
+        (322, "good", "[backend] DONE: [id=checkout-bug]", ("Retry is now idempotent.", "Evidence: 42 tests pass")),
+    ):
+        dot(a, 52, y + 42, color, 11)
+        shape(a, 84, y, 600, 160, "card", 14, color)
+        a.text(108, y + 44, head, 24, color, 700, MONO, "start")
+        for j, line in enumerate(body):
+            a.text(108, y + 92 + j * 38, line, 24, "text", 400, MONO, "start")
+    a.text(84, 510, "No Evidence line, no DONE.", 22, "soft", anchor="start")
     return a
 
 
 def recovery(theme):
-    a = Art(theme, 720, 320, "Four alerts mate-status raises: pending input, check latest turn, "
-                             "check crew delivery and human turn waiting")
-    a.text(360, 52, "Alerts mate-status raises", 25, weight=700)
-    for i, alert in enumerate(("pending input backend", "check latest turn frontend",
-                               "check crew delivery ops", "human turn waiting hub")):
-        y = 76 + i * 56
-        a.box(90, y, 540, 44, "line")
-        a.parts.append(f'<circle cx="120" cy="{y + 22}" r="8" fill="{a.c["warn"]}"/>')
-        a.text(146, y + 30, alert, 22, font=MONO, anchor="start")
+    a = Art(theme, 720, 390, "A status panel of alerts by role: hub human turn waiting, backend pending input, "
+                             "frontend check latest turn, ops check crew delivery.")
+    shape(a, 20, 20, 680, 350, "card", 16, "line")
+    a.text(48, 66, "mate-status", 26, weight=700, font=MONO, anchor="start")
+    a.text(672, 66, "4 need you", 24, "warn", 750, anchor="end")
+    a.parts.append(f'<path d="M20 90 H700" stroke="{a.c["line"]}" stroke-width="2"/>')
+    for i, (role, alert) in enumerate((("hub", "human turn waiting"), ("backend", "pending input"),
+                                       ("frontend", "check latest turn"), ("ops", "check crew delivery"))):
+        y = 112 + i * 64
+        dot(a, 56, y + 22, "warn")
+        a.text(80, y + 31, role, 26, weight=700, anchor="start")
+        shape(a, 260, y, 412, 44, "warn", 22, opacity=0.14)
+        a.text(466, y + 30, alert, 23, "text", 600, MONO)
     return a
 
 
 def architecture(theme):
-    a = Art(theme, 720, 760, "You talk to the Hub. The Hub assigns Second Mates, which run Crew Mates inside T3 Code. "
-                             "Local scripts beside T3 Code route, switch plans, deliver reports and audit.")
-    a.card(260, 30, 200, 60, "You")
-    a.arrow(360, 94, 360, 132)
-    a.box(30, 138, 660, 330, "line", "bg")
-    a.text(50, 172, "T3 Code", 22, "soft", 700, anchor="start")
-    a.card(240, 158, 240, 72, "Hub", stroke="accent", title_color="accent")
-    for i, name in enumerate(("backend", "frontend", "ops")):
-        x = 54 + i * 214
-        a.arrow(360, 234, x + 92, 282)
-        a.card(x, 288, 184, 76, name, "Second Mate")
-        a.arrow(x + 92, 368, x + 92, 398, "line")
-        a.card(x, 402, 184, 48, "Crew Mates")
-    a.arrow(360, 474, 360, 524, dashed=True)
-    a.arrow(360, 524, 360, 474, dashed=True)
-    a.text(388, 505, "read, queue, set model", 22, "soft", anchor="start")
-    a.text(360, 562, "Local control scripts", 24, "text", 700)
-    a.card(40, 586, 310, 70, "Route", "agent-route, delegate guard")
-    a.card(370, 586, 310, 70, "Switch plans", "plan-failover")
-    a.card(40, 670, 310, 70, "Hand off", "mate-message, t3-hub-deliver")
-    a.card(370, 670, 310, 70, "Audit", "mate-status, mate-recovery")
+    a = Art(theme, 720, 520, "What each script touches. agent-route reads quota-axi. plan-failover sets models "
+                             "in the T3 Code app. mate-message records tasks in a local ledger. mate-status reads "
+                             "the T3 database read-only.")
+    a.text(36, 50, "Script", 22, "soft", 700, anchor="start")
+    a.text(384, 50, "What it touches", 22, "soft", 700, anchor="start")
+    rows = (("agent-route", "quota-axi", "reads live plan levels", True),
+            ("plan-failover", "T3 Code app", "sets model, sends continue", False),
+            ("mate-message", "SQLite ledger", "records each task", False),
+            ("mate-status", "T3 database", "reads only", True))
+    for i, (script, target, detail, inbound) in enumerate(rows):
+        y = 72 + i * 108
+        shape(a, 24, y, 260, 88, "card", 14, "accent")
+        a.text(154, y + 52, script, 24, "accent", 700, MONO)
+        ends = (368, 296) if inbound else (296, 368)
+        a.arrow(ends[0], y + 44, ends[1], y + 44, "soft", dashed=inbound)
+        shape(a, 376, y, 320, 88, "card", 14, "line")
+        a.text(536, y + 36, target, 26, weight=750)
+        a.text(536, y + 68, detail, 22, "soft")
     return a
 
 
 def failover(theme):
-    a = Art(theme, 720, 520, "Without failover a thread stops at its plan limit and waits for you. "
-                             "With plan-failover it moves to another plan and gets one continuation message.")
-    for x, title, color, steps in (
-        (30, "By hand", "warn", ("Plan hits limit", "Turn stops", "Thread waits", "You switch it")),
-        (375, "With plan-failover", "good", ("Plan hits limit", "Picks next plan", "Sets the model", "Sends continue")),
-    ):
-        a.text(x + 158, 52, title, 26, color, 750)
-        for i, step in enumerate(steps):
-            y = 78 + i * 108
-            a.card(x, y, 315, 70, step, stroke=color if i == 3 else "line")
-            if i < 3:
-                a.arrow(x + 158, y + 74, x + 158, y + 104, color)
+    a = Art(theme, 720, 430, "By hand, the thread stops at the plan limit and waits until you switch it. "
+                             "With plan-failover it switches plans and keeps working.")
+    a.text(272, 42, "plan hits limit", 22, "soft", 650, anchor="start")
+    a.text(32, 100, "By hand", 28, "warn", 750, anchor="start")
+    shape(a, 32, 120, 220, 76, "good", 12, opacity=0.2)
+    a.text(142, 167, "working", 24)
+    shape(a, 260, 120, 280, 76, "warn", 12, "warn", 0.14)
+    a.text(400, 167, "waiting for you", 24, "warn", 700)
+    shape(a, 548, 120, 140, 76, "good", 12, opacity=0.2)
+    a.text(618, 167, "you switch", 22)
+    a.text(32, 266, "With plan-failover", 28, "good", 750, anchor="start")
+    shape(a, 32, 286, 220, 76, "good", 12, opacity=0.2)
+    a.text(142, 333, "working", 24)
+    shape(a, 260, 286, 120, 76, "accent", 12, "accent", 0.18)
+    a.text(320, 333, "switch", 24, "accent", 750)
+    shape(a, 388, 286, 300, 76, "good", 12, opacity=0.2)
+    a.text(538, 333, "working again", 24)
+    a.parts.append(f'<path d="M256 24 V378" stroke="{a.c["soft"]}" stroke-width="2" stroke-dasharray="6 6"/>')
+    a.text(360, 408, "It sets the model and sends one continue message.", 22, "soft")
     return a
 
 

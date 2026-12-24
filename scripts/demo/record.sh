@@ -1,5 +1,5 @@
 #!/bin/sh
-# Rebuild docs/assets/demo.gif. Needs vhs (https://github.com/charmbracelet/vhs) and jq.
+# Rebuild docs/assets/demo.gif. Needs vhs (https://github.com/charmbracelet/vhs).
 set -eu
 REPO=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 DEMO=$(mktemp -d)

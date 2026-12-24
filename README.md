@@ -1,7 +1,7 @@
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">
-  <img alt="t3-code-orchestrator. Keep your T3 Code agent team working when a plan runs out." src="docs/assets/hero-light.svg" width="100%">
+  <img alt="t3-code-orchestrator. Keep your T3 Code agent team working when a plan runs out. The Hub and backend threads move off a plan with 6 percent left, while frontend and ops keep theirs." src="docs/assets/hero-light.svg" width="100%">
 </picture>
 </p>
 
@@ -17,18 +17,18 @@
   <a href="docs/configuration.md">Configuration</a>
 </p>
 
-Running a team of agents in T3 Code across several subscriptions gets stuck when one plan runs out. These local scripts move the thread to a plan with quota left, keep track of who owns each task, and tell you what needs attention. Routing, switching and monitoring make no model calls of their own.
+Keep a team of T3 Code agents working across several subscriptions. These local scripts move a thread to a plan with quota left when one runs low, keep track of who owns each task, and show what needs your attention. Routing, switching and monitoring make no model calls of their own.
 
 ![Terminal recording: agent-route ranks plans by quota left, plan-failover previews moving two threads off a plan at 6 percent, and mate-status lists four roles](docs/assets/demo.gif)
 
-The recording runs the real commands. The quota readings, threads and T3 app behind them are invented stand-ins, built by [`scripts/demo`](scripts/demo).
+The recording runs the real commands, and [`scripts/demo/show.py`](scripts/demo/show.py) trims and aligns their output. The quota readings, threads and T3 app behind them are invented stand-ins.
 
 ## Switch plans before the team stalls
 
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/switching-dark.svg">
-  <img alt="A thread on a plan with 6 percent left moves to a plan with 88 percent left" src="docs/assets/switching-light.svg" width="720">
+  <img alt="Quota left per plan: Claude 6 percent, Devin 88, Codex 71, Antigravity 64 and Grok 92. The Hub moves to Devin and backend moves to Antigravity." src="docs/assets/switching-light.svg" width="720">
 </picture>
 </p>
 
@@ -39,7 +39,7 @@ The recording runs the real commands. The quota readings, threads and T3 app beh
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/team-dark.svg">
-  <img alt="One Hub thread sends work to three Second Mate threads, each with Crew Mates" src="docs/assets/team-light.svg" width="720">
+  <img alt="You talk to one Hub thread. It hands work to the backend, frontend and ops Second Mates, and each splits it across Crew Mate workers." src="docs/assets/team-light.svg" width="720">
 </picture>
 </p>
 
@@ -50,7 +50,7 @@ You talk to one Hub thread, which hands each area of work to a long-lived Second
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/handoffs-dark.svg">
-  <img alt="A task goes from the Hub to a Second Mate and a done report with evidence comes back, both recorded in a local ledger" src="docs/assets/handoffs-light.svg" width="720">
+  <img alt="A task is reserved in the local ledger, sent from the Hub to backend, then reported done with an evidence line." src="docs/assets/handoffs-light.svg" width="720">
 </picture>
 </p>
 
@@ -61,7 +61,7 @@ You talk to one Hub thread, which hands each area of work to a long-lived Second
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/recovery-dark.svg">
-  <img alt="Alerts for pending input, a failed latest turn, an undelivered worker result and a waiting message" src="docs/assets/recovery-light.svg" width="720">
+  <img alt="Alerts by role: hub human turn waiting, backend pending input, frontend check latest turn, ops check crew delivery." src="docs/assets/recovery-light.svg" width="720">
 </picture>
 </p>
 
@@ -69,10 +69,12 @@ You talk to one Hub thread, which hands each area of work to a long-lived Second
 
 ## How it works
 
+Your agents run inside T3 Code, and the scripts run beside it on the same machine.
+
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
-  <img alt="You talk to the Hub. The Hub assigns Second Mates, which run Crew Mates inside T3 Code. Local scripts route, switch plans, hand off and audit." src="docs/assets/architecture-light.svg" width="720">
+  <img alt="agent-route reads quota-axi. plan-failover sets models in the T3 Code app. mate-message records tasks in a local ledger. mate-status reads the T3 database read-only." src="docs/assets/architecture-light.svg" width="720">
 </picture>
 </p>
 
@@ -123,7 +125,7 @@ python3 scripts/art.py
 sh scripts/demo/record.sh
 ```
 
-Tests run under a temporary `HOME` with invented data. `art.py` rebuilds the artwork and `record.sh` rebuilds the recording with [vhs](https://github.com/charmbracelet/vhs) and `jq`.
+Tests run under a temporary `HOME` with invented data. `art.py` rebuilds the artwork and `record.sh` rebuilds the recording with [vhs](https://github.com/charmbracelet/vhs).
 
 ---
 
