@@ -47,21 +47,17 @@ def worker_state_dir() -> Path:
     return state_dir() / "plan-workers"
 
 
-def stop_file() -> Path:
-    return worker_state_dir() / "agy.stopped"
-
-
 class Unavailable(Exception):
     """This plan cannot take the job now; another plan may."""
 
 
-def pick(route, env, bin_dir: Path | None = None):
+def pick(route, env, bin_dir: Path):
     """Return (difficulty, [(plan, model, effort), ...]) in agent-route's order."""
     flags = ("--kind", "--difficulty") if len(route) == 2 else ("--kind", "--ambiguity", "--blast", "--check")
     if len(flags) != len(route):
         raise Unavailable("incomplete routing arguments")
     pairs = [arg for pair in zip(flags, route) for arg in pair]
-    binary = (bin_dir or local_bin_dir()) / "agent-route"
+    binary = bin_dir / "agent-route"
     done = subprocess.run([str(binary), "--pick", *pairs], env=env, capture_output=True, text=True, timeout=30)
     tier = re.search(r"(?m)^tier=(\w+)$", done.stdout)
     if done.returncode or not tier:
@@ -293,9 +289,8 @@ def main(argv=None) -> int:
     sys.exit("plan-worker: no plan took the job. " + "; ".join(reasons))
 
 
-def work(args, plan, model, effort, tier, directory, task, executable, state_root: Path | None = None):
-    root = state_root or worker_state_dir()
-    out = root / f"{datetime.now():%Y%m%d}-{args.name}"
+def work(args, plan, model, effort, tier, directory, task, executable):
+    out = worker_state_dir() / f"{datetime.now():%Y%m%d}-{args.name}"
     try:
         out.mkdir(parents=True, mode=0o700)
     except FileExistsError:
@@ -325,7 +320,6 @@ def work(args, plan, model, effort, tier, directory, task, executable, state_roo
             (out / "stdout.log").read_text(errors="replace"),
             (out / "stderr.log").read_text(errors="replace"),
             code,
-            state_root=root,
         )
     except subprocess.TimeoutExpired:
         code, error = 124, "The worker reached its time limit."

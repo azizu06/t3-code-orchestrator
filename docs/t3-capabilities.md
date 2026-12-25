@@ -20,7 +20,7 @@ Verified live via `tools/list` (67 tools) and direct calls on an isolated T3 `0.
 | --- | --- | --- |
 | Verify server identity | `t3_environment_read` | Returns `environmentId` and `serverVersion`; used by the capability gate |
 | Inspect available providers/models | `orchestrator_capabilities` | Lists provider instances, models, constraints, and option descriptors |
-| List or create projects | `t3_project_list`, `t3_project_read`, `t3_project_create` | Used by `first-mate init` to adopt or create projects |
+| List or create projects | `t3_project_list`, `t3_project_create` | Used by `first-mate init` to adopt or create projects |
 | Launch a thread | `t3_thread_launch` | Supports `modelSelection`, `runtimeMode`, `workspaceStrategy` (`root`, `worktree`, `existing_worktree`), `delegatedFrom`, `clientRequestId`, and idle creation (no `message`) |
 | Send, queue, or steer a turn | `t3_thread_send` | `mode`: `auto`, `queue`, `steer`, `restart`; deduplicates by `clientRequestId` within one auth session |
 | Read thread state and activity | `t3_thread_read`, `t3_thread_list` | Reads status, `activeRunId`, `latestRunId`, errors, `pendingRequestCount`, and `approval_request` activity items |

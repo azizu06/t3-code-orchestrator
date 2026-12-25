@@ -202,8 +202,8 @@ def claim(event, state_root: Path | None = None):
     return claimed or None
 
 
-def launch(event, state_root: Path | None = None):
-    requests = claim(event, state_root=state_root)
+def launch(event):
+    requests = claim(event)
     if requests:
         return "\n".join(start(event, *request) for request in requests)
     if (
@@ -273,11 +273,10 @@ def start(event, ticket, task):
     )
 
 
-def collect(key, state_root: Path | None = None, runs_root: Path | None = None) -> int:
+def collect(key) -> int:
     if not re.fullmatch("[a-f0-9]{64}", key):
         return 1
-    root = state_root or intake_state_dir()
-    ticket = root / (key + ".json")
+    ticket = intake_state_dir() / (key + ".json")
     if ticket.is_symlink():
         return 1
     limit = time.monotonic() + 25
@@ -295,7 +294,7 @@ def collect(key, state_root: Path | None = None, runs_root: Path | None = None) 
     if not thread or ticket.is_symlink():
         return 1
     try:
-        runs = runs_root or runs_dir()
+        runs = runs_dir()
         claim_path = runs / ".claims" / (digest([thread, key]) + ".json")
         if claim_path.is_symlink() or not claim_path.is_file():
             return 1

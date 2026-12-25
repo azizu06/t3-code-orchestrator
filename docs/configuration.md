@@ -1,6 +1,6 @@
 # Configuration
 
-All personal values live under `~/.config/t3-orchestrator/` by default. Set `T3_ORCHESTRATOR_CONFIG_DIR` and `T3_ORCHESTRATOR_STATE_DIR` to relocate config and state. Read-only helpers honor `T3CODE_HOME` when your T3 directory is not `~/.t3`, while live `plan-failover` writes and `t3-hub-deliver` projection checks reject a `T3CODE_HOME` that differs from `~/.t3` so writes and receipt verification always use the same database.
+All personal values live under `~/.config/t3-orchestrator/` by default. Set `T3_ORCHESTRATOR_CONFIG_DIR` and `T3_ORCHESTRATOR_STATE_DIR` to relocate config and state. Read-only helpers honor `T3CODE_HOME` when your T3 directory is not `~/.t3`, while live `plan-failover` writes and `t3-hub-deliver` projection checks reject a `T3CODE_HOME` that differs from `~/.t3` so writes and receipt verification always use the same database. `first-mate schedule` refuses to change the default `launchd` label when `HOME` is not your login home; set `T3_ORCHESTRATOR_LAUNCHD_LABEL` to schedule a second setup under its own label.
 
 Starter examples with invented IDs live in [`examples/config/`](../examples/config). `install.sh` copies the starter files except `first-mate.json` and `hierarchy.json` so a fresh install never adopts invented thread IDs or placeholder paths. Run `first-mate init --apply` to generate those two files from your real workspace and T3 server.
 

@@ -47,9 +47,6 @@ class TaskContract:
     retry_limit: int = 2
     approval_quote: ApprovalQuote | None = None
 
-    def allows_auto_restart(self) -> bool:
-        return self.effects != "external" and self.retry_limit > 0
-
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
             "goal": self.goal,

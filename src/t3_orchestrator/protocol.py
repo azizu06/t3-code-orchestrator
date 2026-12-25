@@ -5,20 +5,12 @@ from dataclasses import dataclass
 import hashlib
 import json
 import re
-from typing import Any
 
 from t3_orchestrator.workers import TASK
 
 ALL_KINDS = ("TASK", "ACK", "UPDATE", "ASK", "ANSWER", "BLOCKED", "DONE", "FAILED")
 DOWNWARD_KINDS = ("TASK", "ANSWER")
-UPWARD_KINDS = ("ACK", "UPDATE", "ASK", "BLOCKED", "DONE", "FAILED")
 
-ENVELOPE_RE = re.compile(
-    r"^\[([a-z0-9][a-z0-9_-]{0,63})\]\s+"
-    r"(TASK|ACK|UPDATE|ASK|ANSWER|BLOCKED|DONE|FAILED):\s*"
-    r"\[id=([a-zA-Z0-9_-]{1,96})\]\s+(.+)$",
-    re.S,
-)
 EVIDENCE_RE = re.compile(r"(?im)^Evidence:[ \t]*\S")
 
 
@@ -38,16 +30,6 @@ class Envelope:
     client_request_id: str
     message: str
     target_thread_id: str | None = None
-
-    def to_send_payload(self) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "mode": "auto",
-            "clientRequestId": self.client_request_id,
-            "message": self.message,
-        }
-        if self.target_thread_id:
-            payload["threadId"] = self.target_thread_id
-        return payload
 
 
 def validate_leg(sender: str, target: str, sender_level: int, target_level: int, kind: str) -> None:
@@ -121,14 +103,3 @@ def build_envelope(
         message=message,
         target_thread_id=target_thread_id,
     )
-
-
-def parse_envelope(text: str) -> dict[str, str]:
-    """Parse a wire envelope string into its components or raise ProtocolError."""
-    match = ENVELOPE_RE.match(text.strip())
-    if not match:
-        raise ProtocolError("text does not match protocol envelope format")
-    sender, kind, task_id, body = match.groups()
-    if kind == "DONE" and not EVIDENCE_RE.search(body):
-        raise ProtocolError("DONE envelope missing Evidence line")
-    return {"sender": sender, "kind": kind, "task_id": task_id, "body": body.strip()}

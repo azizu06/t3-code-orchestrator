@@ -10,23 +10,19 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 JS_DIR = REPO_ROOT / "js"
 
 
-def home_dir() -> Path:
-    return Path.home()
-
-
 def config_dir() -> Path:
     override = os.environ.get("T3_ORCHESTRATOR_CONFIG_DIR")
-    return Path(override).expanduser() if override else home_dir() / ".config/t3-orchestrator"
+    return Path(override).expanduser() if override else Path.home() / ".config/t3-orchestrator"
 
 
 def state_dir() -> Path:
     override = os.environ.get("T3_ORCHESTRATOR_STATE_DIR")
-    return Path(override).expanduser() if override else home_dir() / ".local/state/t3-orchestrator"
+    return Path(override).expanduser() if override else Path.home() / ".local/state/t3-orchestrator"
 
 
 def t3_home() -> Path:
     override = os.environ.get("T3CODE_HOME")
-    return Path(override).expanduser() if override else home_dir() / ".t3"
+    return Path(override).expanduser() if override else Path.home() / ".t3"
 
 
 def t3_db_path() -> Path:
@@ -35,7 +31,7 @@ def t3_db_path() -> Path:
 
 def local_bin_dir() -> Path:
     override = os.environ.get("T3_ORCHESTRATOR_BIN_DIR")
-    return Path(override).expanduser() if override else home_dir() / ".local/bin"
+    return Path(override).expanduser() if override else Path.home() / ".local/bin"
 
 
 def runs_dir() -> Path:

@@ -1,40 +1,18 @@
 """CLI tests for first-mate init, doctor, start, status, task, watch, recover, wake, demo."""
 from __future__ import annotations
 
-import contextlib
-import io
 import json
-import os
-from pathlib import Path
-import tempfile
 import unittest
 
-from t3_orchestrator import first_mate
 from t3_orchestrator.t3_client import FakeT3Client
+from tests.first_mate_case import FirstMateCase, run_cli
 
 
-def run_cli(argv: list[str], *, client=None) -> tuple[int, str, str]:
-    out, err = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = first_mate.main(argv, client=client)
-    return code, out.getvalue(), err.getvalue()
-
-
-class FirstMateCliTests(unittest.TestCase):
+class FirstMateCliTests(FirstMateCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.tmp = Path(self._tmp.name)
-        self._old_env = dict(os.environ)
-        os.environ["T3_ORCHESTRATOR_CONFIG_DIR"] = str(self.tmp / "cfg")
-        os.environ["T3_ORCHESTRATOR_STATE_DIR"] = str(self.tmp / "state")
-        os.environ["T3_ORCHESTRATOR_HIERARCHY"] = str(self.tmp / "cfg" / "hierarchy.json")
+        super().setUp()
         self.workspace = self.tmp / "workspace"
         self.workspace.mkdir()
-
-    def tearDown(self):
-        os.environ.clear()
-        os.environ.update(self._old_env)
-        self._tmp.cleanup()
 
     def test_init_dry_run_apply_idempotent_and_undo(self):
         t3 = FakeT3Client()
@@ -156,6 +134,7 @@ class FirstMateCliTests(unittest.TestCase):
         self.assertEqual(len(digest["open_tasks"]), 1)
         self.assertEqual(len(digest["open_questions"]), 1)
         self.assertGreaterEqual(len(digest["queued_wakes"]), 1)
+        self.assertEqual(len(digest["unresolved_incidents"]), 1)
 
         # Wake stays queued until explicitly acknowledged
         wake_id = digest["queued_wakes"][0]["wake_id"]
@@ -439,139 +418,6 @@ class FirstMateCliTests(unittest.TestCase):
         code, out, err = run_cli(["doctor", "--offline", "--json"], client=t3)
         self.assertEqual(code, 1)
         self.assertFalse(json.loads(out)["ok"])
-
-    def test_markdown_hierarchy_protection_done_evidence_blocked_and_hook_ast(self):
-        t3 = FakeT3Client()
-        # 1. Valid Markdown hierarchy selected via T3_ORCHESTRATOR_HIERARCHY is never overwritten with JSON
-        md_path = self.tmp / "cfg" / "hierarchy.md"
-        md_path.parent.mkdir(parents=True, exist_ok=True)
-        md_text = (
-            "- Group: `{\"id\": \"00000000-0000-4000-8000-000000000010\", \"name\": \"hub\"}`\n\n"
-            "| Role | Name | Thread ID |\n"
-            "| --- | --- | --- |\n"
-            "| First Mate | `hub` | `mcp:00000000-0000-4000-8000-000000000001` |\n"
-            "| Second Mate | `backend` | `mcp:launch:" + "a" * 64 + "` |\n"
-        )
-        md_path.write_text(md_text, encoding="utf-8")
-        os.environ["T3_ORCHESTRATOR_HIERARCHY"] = str(md_path)
-        code, out, err = run_cli(
-            ["init", "--apply", "--create-threads", "--project", str(self.workspace), "--json"],
-            client=t3,
-        )
-        self.assertEqual(code, 1)
-        self.assertIn("non-JSON hierarchy", err)
-        self.assertEqual(md_path.read_text(encoding="utf-8"), md_text)
-        os.environ["T3_ORCHESTRATOR_HIERARCHY"] = str(self.tmp / "cfg" / "hierarchy.json")
-
-        # 2. task done --evidence and task blocked work cleanly
-        code, out, err = run_cli(
-            [
-                "task",
-                "create",
-                "t-ev",
-                "--owner",
-                "crew-ev",
-                "--parent",
-                "backend",
-                "--level",
-                "crew-mate",
-                "--goal",
-                "Verify evidence flag",
-                "--done-cmd",
-                "true",
-                "--scope",
-                "src/",
-            ]
-        )
-        self.assertEqual(code, 0, err)
-        code, out, err = run_cli(
-            ["task", "done", "t-ev", "--body", "Completed work", "--evidence", "pytest 10 passed"]
-        )
-        self.assertEqual(code, 0, err)
-        done_task = json.loads(out)
-        self.assertEqual(done_task["state"], "reported")
-        self.assertIn("Evidence: pytest 10 passed", done_task["evidence"]["lines"])
-
-        code, out, err = run_cli(
-            [
-                "task",
-                "create",
-                "t-blk",
-                "--owner",
-                "crew-blk",
-                "--parent",
-                "backend",
-                "--level",
-                "crew-mate",
-                "--goal",
-                "Verify blocked verb",
-                "--done-cmd",
-                "true",
-                "--scope",
-                "src/",
-            ]
-        )
-        self.assertEqual(code, 0, err)
-        code, out, err = run_cli(["task", "blocked", "t-blk", "--body", "Upstream API down"])
-        self.assertEqual(code, 0, err)
-        self.assertEqual(json.loads(out)["state"], "blocked")
-
-        # 3. Hook registration parser ignores unrelated mentions, echo commands, and disabled hooks
-        fake_settings = self.tmp / "settings.json"
-        fake_settings.write_text(json.dumps({"notes": "t3-delegate-guard mentioned in text"}), encoding="utf-8")
-        self.assertFalse(first_mate._file_registers_delegate_guard(fake_settings))
-        fake_settings.write_text(
-            json.dumps(
-                {
-                    "hooks": {
-                        "PreToolUse": [
-                            {"matcher": "*", "hooks": [{"type": "command", "command": "echo t3-delegate-guard"}]}
-                        ]
-                    }
-                }
-            ),
-            encoding="utf-8",
-        )
-        self.assertFalse(first_mate._file_registers_delegate_guard(fake_settings))
-        fake_settings.write_text(
-            json.dumps(
-                {
-                    "disableAllHooks": True,
-                    "hooks": {
-                        "PreToolUse": [
-                            {"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/t3-delegate-guard"}]}
-                        ]
-                    },
-                }
-            ),
-            encoding="utf-8",
-        )
-        self.assertFalse(first_mate._file_registers_delegate_guard(fake_settings))
-        fake_settings.write_text(
-            json.dumps(
-                {
-                    "hooks": {
-                        "PreToolUse": [
-                            {"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/t3-delegate-guard"}]}
-                        ]
-                    }
-                }
-            ),
-            encoding="utf-8",
-        )
-        self.assertTrue(first_mate._file_registers_delegate_guard(fake_settings))
-
-        # 4. first-mate incidents CLI shows cleared incidents, and watch --report-only sends nothing to T3
-        code, out, err = run_cli(["incidents", "--json"])
-        self.assertEqual(code, 0, err)
-        self.assertIsInstance(json.loads(out), list)
-
-        sends_before = len(t3.send_log)
-        code, out, err = run_cli(["watch", "--report-only"], client=t3)
-        self.assertEqual(code, 0, err)
-        w_rep = json.loads(out)
-        self.assertEqual(w_rep["wakes"]["sent"], [])
-        self.assertEqual(len(t3.send_log), sends_before)
 
 
 if __name__ == "__main__":

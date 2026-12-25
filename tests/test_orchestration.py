@@ -81,6 +81,7 @@ class OrchestrationTests(unittest.TestCase):
             }
             active = 0
             max_shared = 0
+            order = []
             lock = threading.Lock()
 
             def execute(_plan, task):
@@ -89,16 +90,19 @@ class OrchestrationTests(unittest.TestCase):
                     with lock:
                         active += 1
                         max_shared = max(max_shared, active)
-                    time.sleep(0.05)
+                    time.sleep(0.015)
                     with lock:
                         active -= 1
+                with lock:
+                    order.append(task["name"])
                 return {"status": "completed", "provider": "codex", "result": "/tmp/out.md"}
 
             outcome = crew_batch.run(plan, execute=execute)
             self.assertEqual(max_shared, 1)
+            self.assertLess(order.index("a"), order.index("c"))
             self.assertTrue(all(v["status"] == "completed" for v in outcome.values()))
 
-    def test_provider_cli_ignores_relative_path_entries(self):
+    def test_provider_cli_prefers_local_bin_and_rejects_unknown_names(self):
         with tempfile.TemporaryDirectory() as tmp:
             local_bin = Path(tmp) / "bin"
             local_bin.mkdir()

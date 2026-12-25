@@ -88,8 +88,8 @@ def launch(plan, task):
     return checked_receipt(plan, task, json.loads(proc.stdout))
 
 
-def checked_receipt(plan, task, receipt, runs_root: Path | None = None):
-    root = runs_root or runs_dir()
+def checked_receipt(plan, task, receipt):
+    root = runs_dir()
     request = digest([plan["request"], task["name"]])
     key = digest([parent(plan["thread"]), request])
     signature = signature_for(
@@ -117,14 +117,13 @@ def checked_receipt(plan, task, receipt, runs_root: Path | None = None):
     return receipt
 
 
-def run(plan, execute=launch, runs_root: Path | None = None):
+def run(plan, execute=launch):
     tasks, graph = validate(plan)
     if execute is launch:
-        root = runs_root or runs_dir()
         key = digest([parent(plan["thread"]), plan["request"]])
         normalized = [dict(t, directory=str(Path(t["directory"]).resolve())) for t in tasks.values()]
         signature = digest(normalized)
-        with claim(root / ".batches", key) as record:
+        with claim(runs_dir() / ".batches", key) as record:
             if record is None or (record.exists() and json.loads(record.read_text()) != signature):
                 raise ValueError("busy or changed batch")
             if not record.exists():

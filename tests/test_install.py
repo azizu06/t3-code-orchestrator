@@ -1,7 +1,6 @@
 """Verify clean-HOME install and CLI entrypoints without access to private repos."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import subprocess
 import tempfile
