@@ -163,8 +163,11 @@ class McpT3Client:
         args = ["--project", project_id] if project_id else []
         return list(self._run("threads", args).get("threads", []))
 
-    def launch_thread(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return self._run("launch", ["--payload", json.dumps(payload)])
+    def launch_thread(self, payload: dict[str, Any], *, bootstrap: bool = False) -> dict[str, Any]:
+        args = ["--payload", json.dumps(payload)]
+        if bootstrap or not payload.get("message"):
+            args.append("--bootstrap")
+        return self._run("launch", args)
 
     def send_message(
         self,

@@ -13,6 +13,7 @@ const dir = mkdtempSync(join(tmpdir(), 't3-mcp-test-'));
 let envId = 'env-test-1234';
 let toolsList = [...REQUIRED_TOOLS];
 let sendMode = 'ok';
+let launchMode = 'ok';
 let sseReply = false;
 const calls = [];
 
@@ -84,6 +85,15 @@ const server = http.createServer((req, res) => {
           });
           return;
         }
+        if (sendMode === 'drop_body') {
+          res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'sid-1' });
+          res.end();
+          return;
+        }
+        if (sendMode === 'empty_result') {
+          reply({ structuredContent: null, content: [] });
+          return;
+        }
         reply({
           structuredContent: {
             threadId: args.threadId,
@@ -92,6 +102,15 @@ const server = http.createServer((req, res) => {
             delivery: 'started',
           },
         });
+        return;
+      }
+      if (name === 't3_thread_launch') {
+        if (launchMode === 'drop_body') {
+          res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'sid-1' });
+          res.end();
+          return;
+        }
+        reply({ structuredContent: { threadId: 'mcp:launch:new1', runId: 'r-launch-1' } });
         return;
       }
       if (name === 't3_pending_request') {
@@ -200,6 +219,67 @@ try {
   );
   assert.equal(r.status, 7);
   assert.equal(JSON.parse(r.stdout).error.code, 'delivery_unconfirmed');
+
+  // Dropped response body or empty tool result after send also returns exit 7 (delivery_unconfirmed)
+  sendMode = 'drop_body';
+  r = await runCli(
+    ['send', '--thread', 'mcp:t1', '--client-request-id', 'cid-3', '--token-file', tokenPath],
+    'dropped body',
+  );
+  assert.equal(r.status, 7);
+  assert.equal(JSON.parse(r.stdout).error.code, 'delivery_unconfirmed');
+
+  sendMode = 'empty_result';
+  r = await runCli(
+    ['send', '--thread', 'mcp:t1', '--client-request-id', 'cid-4', '--token-file', tokenPath],
+    'empty result',
+  );
+  assert.equal(r.status, 7);
+  sendMode = 'ok';
+
+  // Launch without contract/depth metadata refuses with exit 4
+  r = await runCli([
+    'launch',
+    '--payload',
+    JSON.stringify({ projectId: 'p1', title: 'worker', message: 'do work' }),
+    '--token-file',
+    tokenPath,
+  ]);
+  assert.equal(r.status, 4);
+  assert.equal(JSON.parse(r.stdout).error.code, 'contract_required');
+
+  // Launch with depth > 2 refuses with exit 4
+  const validLaunch = {
+    projectId: 'p1',
+    title: 'worker',
+    message: 'do work',
+    clientRequestId: 'fm-t1-a0-launch',
+    _meta: {
+      task_id: 't1',
+      depth: 2,
+      contract: { goal: 'fix', done_when: [{ kind: 'command', value: 'true' }], effects: 'local', delivery: 'pr' },
+    },
+  };
+  r = await runCli([
+    'launch',
+    '--payload',
+    JSON.stringify({ ...validLaunch, _meta: { ...validLaunch._meta, depth: 3 } }),
+    '--token-file',
+    tokenPath,
+  ]);
+  assert.equal(r.status, 4);
+
+  // Valid contracted launch succeeds and strips _meta
+  r = await runCli(['launch', '--payload', JSON.stringify(validLaunch), '--token-file', tokenPath]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(r.stdout).threadId, 'mcp:launch:new1');
+
+  // Ambiguous dropped response on launch exits 7
+  launchMode = 'drop_body';
+  r = await runCli(['launch', '--payload', JSON.stringify(validLaunch), '--token-file', tokenPath]);
+  assert.equal(r.status, 7);
+  assert.equal(JSON.parse(r.stdout).error.code, 'launch_unconfirmed');
+  launchMode = 'ok';
 
   // Environment mismatch refuses with exit 4
   envId = 'env-other-9999';

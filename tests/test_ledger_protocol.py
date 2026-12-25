@@ -314,6 +314,120 @@ class LedgerTests(unittest.TestCase):
             ledger.ack_wake(w1["wake_id"])
             self.assertEqual(len(ledger.pending_wakes(target_role="backend")), 0)
 
+    def test_review_regressions_participants_self_verify_ask_hops_retries_and_concurrency(self):
+        import concurrent.futures
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = TaskLedger(Path(tmp))
+            ledger.create_task(
+                task_id="rev-1",
+                owner_role="crew-1",
+                parent_role="backend",
+                level="crew-mate",
+                contract=sample_contract(retry_limit=0),
+            )
+            # 1. Unrelated sender DONE refused; self-verification refused
+            unrelated = build_envelope(
+                sender="crew-other",
+                target="backend",
+                sender_level=2,
+                target_level=1,
+                kind="DONE",
+                task_id="rev-1",
+                body="Done.\nEvidence: fake",
+            )
+            with self.assertRaises(LedgerError):
+                ledger.record_envelope(unrelated)
+
+            valid_done = build_envelope(
+                sender="crew-1",
+                target="backend",
+                sender_level=2,
+                target_level=1,
+                kind="DONE",
+                task_id="rev-1",
+                body="Done.\nEvidence: tests pass",
+            )
+            ledger.record_envelope(valid_done)
+            with self.assertRaises(LedgerError):
+                ledger.verify_task("rev-1", verifier_role="crew-1", checks_passed=True, detail="self")
+            with self.assertRaises(LedgerError):
+                ledger.verify_task("rev-1", verifier_role="other-mate", checks_passed=True, detail="nope")
+
+            # Retry limit 0 forbids recovery attempts even before delivery
+            with self.assertRaises(LedgerError):
+                ledger.reserve_attempt("rev-1", "continue")
+
+            # Verify + deliver; terminal task forbids attempts too
+            ledger.verify_task("rev-1", verifier_role="backend", checks_passed=True, detail="verified")
+            ledger.deliver_task("rev-1", summary="shipped")
+            with self.assertRaises(LedgerError):
+                ledger.reserve_attempt("rev-1", "continue")
+
+            # 2. Multi-hop ASK climb keeps state 'question' until ANSWER reaches original asker
+            ledger.create_task(
+                task_id="rev-ask",
+                owner_role="crew-2",
+                parent_role="backend",
+                level="crew-mate",
+                contract=sample_contract(retry_limit=2),
+            )
+            ledger.record_envelope(
+                build_envelope(
+                    sender="crew-2", target="backend", sender_level=2, target_level=1,
+                    kind="ASK", task_id="rev-ask", body="Need port",
+                )
+            )
+            ledger.record_envelope(
+                build_envelope(
+                    sender="backend", target="hub", sender_level=1, target_level=0,
+                    kind="ASK", task_id="rev-ask", body="Escalated: Need port",
+                )
+            )
+            self.assertEqual(ledger.get_task("rev-ask")["ask_path"], [["crew-2", "backend"], ["backend", "hub"]])
+            # First hop ANSWER returns hub -> backend and stays in 'question'
+            after_hop1 = ledger.record_envelope(
+                build_envelope(
+                    sender="hub", target="backend", sender_level=0, target_level=1,
+                    kind="ANSWER", task_id="rev-ask", body="Use 8080",
+                )
+            )
+            self.assertEqual(after_hop1["state"], "question")
+            self.assertEqual(after_hop1["ask_path"], [["crew-2", "backend"]])
+            # Second hop ANSWER returns backend -> crew-2 and resolves to 'active'
+            after_hop2 = ledger.record_envelope(
+                build_envelope(
+                    sender="backend", target="crew-2", sender_level=1, target_level=2,
+                    kind="ANSWER", task_id="rev-ask", body="Use 8080",
+                )
+            )
+            self.assertEqual(after_hop2["state"], "active")
+            self.assertEqual(after_hop2["ask_path"], [])
+
+            # 3. Concurrent reserve_attempt calls converge cleanly without IntegrityError
+            with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+                futs = [pool.submit(ledger.reserve_attempt, "rev-ask", "continue") for _ in range(6)]
+                results = [f.result() for f in futs]
+            self.assertEqual({r["request_id"] for r in results}, {"fm-rev-ask-a1-continue"})
+
+            # 4. prepare_worker_launch produces contracted launch payload with clientRequestId
+            ledger.create_task(
+                task_id="rev-launch",
+                owner_role="crew-3",
+                parent_role="backend",
+                level="crew-mate",
+                contract=sample_contract(),
+            )
+            att, payload = ledger.prepare_worker_launch(
+                "rev-launch",
+                project_id="mcp:proj-1",
+                model_selection={"instanceId": "codex", "model": "gpt-6.2-sol"},
+                message="Start work",
+            )
+            self.assertEqual(att["attempt_no"], 0)
+            self.assertEqual(payload["clientRequestId"], "fm-rev-launch-a0-launch")
+            self.assertEqual(payload["_meta"]["depth"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

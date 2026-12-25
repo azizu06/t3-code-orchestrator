@@ -324,6 +324,11 @@ export class McpSession {
       const err = extractToolError(data, result?.content);
       throw new Refusal(err.code, `T3 ${name} failed: ${err.message}`, 3, { tool: name });
     }
+    if (data === null || typeof data !== 'object') {
+      throw new Refusal('empty_result', `T3 ${name} returned an empty or non-object result`, 1, {
+        tool: name,
+      });
+    }
     return data;
   }
 
@@ -585,11 +590,86 @@ async function verbThreads(flags) {
   return { ok: true, threads: listed?.threads ?? [], nextCursor: listed?.nextCursor ?? null };
 }
 
+function validateLaunchPayload(payload, flags) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    usage('--payload must be a JSON object');
+  }
+  if (typeof payload.title !== 'string' || !payload.title.trim()) {
+    usage('launch payload requires a non-empty title');
+  }
+  const bootstrap = flags.bootstrap === true;
+  if (!bootstrap && payload.message) {
+    // Non-bootstrap worker launches must supply a validated contract + depth <= 2 + clientRequestId.
+    const meta = payload._meta;
+    if (
+      !meta ||
+      typeof meta !== 'object' ||
+      typeof meta.task_id !== 'string' ||
+      !meta.task_id.trim() ||
+      typeof meta.depth !== 'number' ||
+      meta.depth < 0 ||
+      meta.depth > 2
+    ) {
+      throw new Refusal(
+        'contract_required',
+        'worker launch requires validated _meta {task_id, depth <= 2, contract} and clientRequestId (use --bootstrap only for idle setup threads)',
+        4,
+      );
+    }
+    const c = meta.contract;
+    const validEffects = ['none', 'local', 'external'];
+    const validDelivery = ['report', 'branch', 'pr'];
+    if (
+      !c ||
+      typeof c !== 'object' ||
+      typeof c.goal !== 'string' ||
+      !c.goal.trim() ||
+      !Array.isArray(c.done_when) ||
+      c.done_when.length === 0 ||
+      !validEffects.includes(c.effects) ||
+      !validDelivery.includes(c.delivery) ||
+      typeof payload.clientRequestId !== 'string' ||
+      !payload.clientRequestId.trim()
+    ) {
+      throw new Refusal(
+        'contract_invalid',
+        'worker launch contract missing goal, done_when, effects, delivery, or clientRequestId',
+        4,
+      );
+    }
+  }
+  const clean = { ...payload };
+  delete clean._meta;
+  return clean;
+}
+
 async function verbLaunch(flags) {
-  const payload = parseJsonFlag(flags, 'payload');
+  const payload = validateLaunchPayload(parseJsonFlag(flags, 'payload'), flags);
   const { session } = await verifiedSession(flags);
-  const out = await session.call('t3_thread_launch', payload);
-  return { ok: true, ...out };
+  try {
+    const out = await session.call('t3_thread_launch', payload);
+    if (typeof out?.threadId !== 'string' || !out.threadId) {
+      throw new Refusal(
+        'launch_unconfirmed',
+        't3_thread_launch returned no threadId; inspect T3 before retrying',
+        7,
+      );
+    }
+    return { ok: true, ...out };
+  } catch (err) {
+    if (
+      err instanceof Refusal &&
+      (err.exit === 1 || err.exit === 7 || err.code === UNPROVEN_TOOL_ERROR)
+    ) {
+      throw new Refusal(
+        'launch_unconfirmed',
+        `launch outcome unproven (${err.message}); check T3 before retrying`,
+        7,
+        { cause: err.code },
+      );
+    }
+    throw err;
+  }
 }
 
 async function verbSend(flags) {
@@ -606,9 +686,20 @@ async function verbSend(flags) {
   const { session } = await verifiedSession(flags);
   try {
     const out = await session.call('t3_thread_send', { threadId, mode, message, clientRequestId });
+    if (typeof out?.messageId !== 'string' || !out.messageId) {
+      throw new Refusal(
+        'delivery_unconfirmed',
+        't3_thread_send returned no messageId; retry only with the same clientRequestId',
+        7,
+        { clientRequestId },
+      );
+    }
     return { ok: true, ...out };
   } catch (err) {
-    if (err instanceof Refusal && (err.exit === 1 || err.code === UNPROVEN_TOOL_ERROR)) {
+    if (
+      err instanceof Refusal &&
+      (err.exit === 1 || err.exit === 7 || err.code === UNPROVEN_TOOL_ERROR)
+    ) {
       throw new Refusal(
         'delivery_unconfirmed',
         `send outcome unproven (${err.message}); retry only with the same clientRequestId`,
