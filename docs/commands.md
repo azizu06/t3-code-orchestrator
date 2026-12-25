@@ -16,3 +16,19 @@
 | `routine-owners` | Read-only ownership checker across `launchd`, Codex app, Claude app, T3 scheduled tasks, and cloud snapshots. |
 | `routine-group` | Moves newly bound T3 scheduled-task threads into a configured `Routines` group once while preserving manual moves. |
 | `routine-host` | Binds scheduled automation to a machine's local hardware or `/etc/machine-id` fingerprint so copied configs cannot double-run on another host. |
+
+## A handoff
+
+`mate-message` builds each message and reserves it in the ledger. The thread that called it does the sending.
+
+```mermaid
+sequenceDiagram
+    participant H as Hub
+    participant L as mate-message
+    participant M as Second Mate
+    H->>L: TASK checkout-bug
+    Note over L: reserved in the ledger
+    H->>M: send the built message
+    M->>L: DONE with an Evidence line
+    M->>H: send the built reply
+```

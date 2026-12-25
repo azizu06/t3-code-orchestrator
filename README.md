@@ -1,33 +1,21 @@
-<p align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">
-  <img alt="t3-code-orchestrator. Keep your T3 Code agent team working when a plan runs out." src="docs/assets/hero-light.svg" width="100%">
-</picture>
-</p>
+# t3-code-orchestrator
 
-<p align="center">
-  <a href="https://github.com/azizu06/t3-code-orchestrator/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/azizu06/t3-code-orchestrator/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-5b4bdb"></a>
-</p>
+**Keep a team of T3 Code agents working when a subscription plan runs out.**
 
-<p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="AGENTS.md">Agent setup</a> ·
-  <a href="docs/configuration.md">Configuration</a>
-</p>
+[![CI status](https://github.com/azizu06/t3-code-orchestrator/actions/workflows/ci.yml/badge.svg)](https://github.com/azizu06/t3-code-orchestrator/actions/workflows/ci.yml)
 
-Local scripts that run beside T3 Code. When a subscription plan runs low, they move your agent threads to one with quota left, keep a record of who owns each task and show what needs you. Routing, switching and monitoring make no model calls of their own.
+Local scripts that run beside T3 Code. They move an agent thread to a plan with quota left, keep a record of who owns each task and show what needs you. Routing, switching and monitoring make no model calls of their own.
 
-<p align="center">
-  <img alt="Illustration: the Hub thread's plan runs low, plan-failover switches it to another plan, the Hub hands a task to the backend thread and it comes back done with evidence." src="docs/assets/demo-loop.gif" width="600">
-  <br><sub>Illustration. <a href="docs/assets/demo-loop.mp4">MP4</a></sub>
-</p>
+<img alt="Illustration: each agent thread is a line. The Hub's Claude plan runs low, plan-failover moves it to Devin, the Hub hands backend a task, and it comes back done with 42 tests passing." src="docs/assets/demo-loop.gif" width="720">
 
-- **Switches plans.** `plan-failover` moves your Hub and team threads off a plan that is low or out, between turns. You [turn it on](AGENTS.md#5-turn-on-live-switching) after a dry run.
-- **Picks a plan per job.** `agent-route --pick` ranks eligible plans and shows the quota left on each.
-- **Tracks handoffs.** You talk to one Hub thread. It gives work to Second Mate threads, and a task only counts as done with an `Evidence:` line.
-- **Shows what is stuck.** `mate-status` flags open questions, failed turns and lost reports.
+<sub>Illustration. <a href="docs/assets/demo-loop.mp4">MP4</a></sub>
+
+## What it does
+
+- **`plan-failover`** moves your Hub and team threads off a plan that is low or out, between turns. You [turn it on](AGENTS.md#5-turn-on-live-switching) after a dry run.
+- **`agent-route --pick`** ranks eligible plans for a job and shows the quota left on each.
+- **`mate-message`** records each handoff. A task only counts as done with an `Evidence:` line.
+- **`mate-status`** flags open questions, failed turns and lost reports.
 
 ## Quick start
 
@@ -49,19 +37,40 @@ Paste this into your coding agent. It follows [AGENTS.md](AGENTS.md), which cove
 Set up t3-code-orchestrator for me. Clone https://github.com/azizu06/t3-code-orchestrator and follow its AGENTS.md. Run the offline checks and dry runs first. Ask me before you schedule anything, turn on live switching or edit my hooks.
 ```
 
-## The real commands
+## Real output
 
-<p align="center">
-  <img alt="Terminal recording: agent-route ranks eligible plans and shows the quota left on each, plan-failover previews moving two threads off a plan at 6 percent, and mate-status lists four roles" src="docs/assets/demo.gif" width="720">
-</p>
+<img alt="Terminal recording: agent-route ranks eligible plans and shows the quota left on each, plan-failover previews moving two threads off a plan at 6 percent, and mate-status lists four roles" src="docs/assets/demo.gif" width="720">
 
-This recording runs the real commands, and [`scripts/demo/show.py`](scripts/demo/show.py) shortens and reformats their output. The quota readings, threads and T3 app behind them are invented stand-ins.
+The recording runs the real commands, and [`scripts/demo/show.py`](scripts/demo/show.py) shortens and reformats their output. The quota readings, threads and T3 app behind them are invented stand-ins.
+
+## Make it yours
+
+| Change | Where |
+| --- | --- |
+| Which models each difficulty tries, in order, and per-model quota floors | `dispatch-rules.json` |
+| Quota floors that the delegation hook enforces | `delegate-guard.json` |
+| Your roles, and which ones may be switched | `hierarchy.json` |
+| Quiet hours for Hub reports | `quiet-windows.json` |
+| Which scheduler owns each recurring job | `routine-owners.json` |
+
+For example, `delegate-guard.json` keeps Claude above 20 percent and never delegates to Fable:
+
+```json
+{
+  "floors": {"grok": 40, "claude": 20},
+  "excluded_native_models": {"claudeAgent": ["fable"]},
+  "min_runway_seconds": 900
+}
+```
+
+Files live in `~/.config/t3-orchestrator/`. The plans that switching covers are fixed in code. See [configuration](docs/configuration.md).
 
 ## How it works
 
 Your agents run inside T3 Code, and the scripts run beside it on the same machine.
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#ededea', 'primaryTextColor': '#141413', 'primaryBorderColor': '#77776f', 'lineColor': '#77776f', 'edgeLabelBackground': '#ededea', 'tertiaryTextColor': '#141413'}}}%%
 flowchart LR
     quota[quota-axi] -->|plan levels| route[agent-route]
     quota --> failover[plan-failover]
@@ -70,19 +79,7 @@ flowchart LR
     message[mate-message] -->|records| ledger[(ledger)]
 ```
 
-A handoff from the Hub to a Second Mate:
-
-```mermaid
-sequenceDiagram
-    participant H as Hub
-    participant L as mate-message
-    participant M as Second Mate
-    H->>L: TASK checkout-bug
-    Note over L: reserved in the ledger
-    H->>M: send the built message
-    M->>L: DONE with an Evidence line
-    M->>H: send the built reply
-```
+The [handoff sequence](docs/commands.md#a-handoff) shows how a task goes out and comes back.
 
 ## Compared with plain T3 Code
 
@@ -106,12 +103,11 @@ sequenceDiagram
 
 ```sh
 python3 tests/run_all.py
-python3 scripts/art.py       # banner and social image
 sh scripts/demo/record.sh    # terminal recording, needs vhs
-sh scripts/motion.sh         # animation, needs Node and ffmpeg
+sh scripts/motion.sh         # animation and social image, needs Node, ffmpeg, rsvg-convert
 ```
 
-Tests run under a temporary `HOME` with invented data. The animation source is [`motion/index.html`](motion/index.html), built with [HyperFrames](https://github.com/heygen-com/hyperframes). More: [commands](docs/commands.md), [configuration](docs/configuration.md), [operations](docs/operations.md).
+Tests run under a temporary `HOME` with invented data. The animation source is [`motion/index.html`](motion/index.html), built with [HyperFrames](https://github.com/heygen-com/hyperframes). More: [commands](docs/commands.md), [operations](docs/operations.md).
 
 ---
 
