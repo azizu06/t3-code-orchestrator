@@ -202,7 +202,7 @@ def cmd_task(args: argparse.Namespace, client: T3Client | None = None) -> int:
             raise ValueError(
                 "--project-id is required when launching a new Crew Mate thread (or set project_root via `first-mate init --apply`)"
             )
-        selection = _pick_default_selection(t3, args.model or cfg.get("default_model"))
+        selection = _pick_default_selection(t3, args.model or cfg.get("default_model"), brief=c.goal)
         runtime_mode = args.runtime_mode or cfg.get("runtime_mode") or DEFAULT_RUNTIME_MODE
         branch = args.branch or task.get("branch")
         ws: dict[str, Any]

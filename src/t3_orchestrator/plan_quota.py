@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+import hashlib
 import json
 import math
 import re
@@ -64,6 +65,14 @@ MATE_ORDER = ("devin", "claude", "codex", "agy", "grok")
 
 
 @dataclass(frozen=True)
+class QuotaWindow:
+    key: str
+    label: str
+    percent: float | None
+    reset: float | None
+
+
+@dataclass(frozen=True)
 class Quota:
     percent: float | None = None
     runway: float | None = None
@@ -71,13 +80,22 @@ class Quota:
     floors: tuple = ()
     signed_out: bool = False
     refreshed: float | None = None
+    reused: bool = False
     hard_exhaustion: bool = False
     ended: bool = False
+    windows: tuple = ()
 
     def blocked_reset(self, lane, hub):
         if self.reason(lane, hub) is None:
             return None
-        blockers = [reset for percent, reset in self.floors if below_floor(percent, lane, hub)]
+        if self.windows:
+            blockers = [
+                window.reset
+                for window in self.windows
+                if window.percent is not None and below_floor(window.percent, lane, hub)
+            ]
+        else:
+            blockers = [reset for percent, reset in self.floors if below_floor(percent, lane, hub)]
         if blockers and any(reset is None for reset in blockers):
             return None
         return max(blockers) if blockers else self.reset
@@ -89,6 +107,14 @@ class Quota:
             return "signed out"
         if self.percent is None:
             return "quota unavailable"
+        for window in self.windows:
+            if window.percent is None:
+                continue
+            if window.percent <= 0:
+                return "quota exhausted"
+            if below_floor(window.percent, lane, hub):
+                label = f"{window.label} " if window.label else ""
+                return f"{label}{window.percent:g}% left"
         if self.percent <= 0 or self.hard_exhaustion:
             return "quota exhausted"
         if below_floor(self.percent, lane, hub):
@@ -210,22 +236,58 @@ def quotas(payload, now, hub=False, selection=None, ended=()):
         reset = max((value for value in resets if value is not None and value > now), default=None)
         if any(value is not None and value <= now for value in resets) and reset is None and percent <= 40:
             continue
+        bounded = []
+        for entry in applicable:
+            for key in entry.get("boundedBy", []):
+                if key not in bounded:
+                    bounded.append(key)
+        if not bounded:
+            bounded = list(row.get("limitingWindowIds") or [])
         floors = []
-        for key in row.get("boundedBy", []):
+        quota_windows = []
+        for key in bounded:
             window = windows.get(key, {})
             remaining = number(window.get("percentRemaining"))
+            boundary = timestamp(window.get("resetsAt"))
+            boundary = boundary if boundary and boundary > now else None
             if remaining is not None:
-                boundary = timestamp(window.get("resetsAt"))
-                floors.append((remaining, boundary if boundary and boundary > now else None))
+                floors.append((remaining, boundary))
+            quota_windows.append(
+                QuotaWindow(
+                    str(key),
+                    str(window.get("label") or ""),
+                    remaining,
+                    boundary,
+                )
+            )
         result[lane] = Quota(
             percent,
             runway,
             reset,
             tuple(floors),
             refreshed=refreshed,
+            reused=bool(state.get("reused")),
             hard_exhaustion=projection.get("status") == "exhausted_now",
+            windows=tuple(quota_windows),
         )
     return result
+
+
+def display_reset(reset):
+    return datetime.fromtimestamp(reset).astimezone().isoformat(timespec="minutes") if reset else "unknown"
+
+
+def format_quota_windows(windows):
+    parts = []
+    for window in windows:
+        percent = "unknown" if window.percent is None else f"{window.percent:g}%"
+        label = window.label or window.key or "window"
+        parts.append(f"{label} {percent} left, reset {display_reset(window.reset)}")
+    return "; ".join(parts)
+
+
+def event_key(*values):
+    return hashlib.sha256("\n".join(str(value) for value in values).encode()).hexdigest()[:24]
 
 
 def parse_result(result):

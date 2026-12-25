@@ -152,14 +152,21 @@ def choose(name, snapshot, history, plans, counts, hub_lane, now, eligible=None,
         return plans[candidate].reason(candidate, hub)
 
     recover_after = history.setdefault("recoverAfter", {})
+    recovered_after = history.setdefault("recoveredAfter", {})
     denied = history.setdefault("rejectedUntil", {})
     for candidate in order:
         unavailable = reason(candidate)
         recovery = plans[candidate].blocked_reset(candidate, hub)
         if unavailable and recovery:
             recover_after[candidate] = recovery
+            recovered_after.pop(candidate, None)
         elif unavailable and unavailable != "quota unavailable" and recover_after.get(candidate, now) < now:
             recover_after.pop(candidate)
+            recovered_after.pop(candidate, None)
+        elif not unavailable and plans[candidate].refreshed is not None and not plans[candidate].reused:
+            if candidate in recover_after:
+                recover_after.pop(candidate, None)
+                recovered_after[candidate] = now
         if denied.get(candidate, now) < now:
             denied.pop(candidate, None)
 
@@ -215,7 +222,8 @@ def choose(name, snapshot, history, plans, counts, hub_lane, now, eligible=None,
         return None, "cooldown", None
     for preferred in order[: order.index(lane)]:
         boundary = history.get("recoverAfter", {}).get(preferred)
-        if preferred not in available or boundary is None or now < boundary:
+        recovery_observed = preferred in recovered_after or (boundary is not None and now >= boundary)
+        if preferred not in available or not recovery_observed:
             continue
         if not hub and (preferred == hub_lane or (lane != hub_lane and counts[preferred] >= counts[lane])):
             continue

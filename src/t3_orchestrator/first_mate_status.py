@@ -15,6 +15,8 @@ from t3_orchestrator.first_mate_config import (
     off_switch_path,
 )
 from t3_orchestrator.first_mate_doctor import _describe_roles, _unroutable_roles
+from t3_orchestrator.first_mate_quota import plan_quota_rows
+from t3_orchestrator.plan_quota import display_reset
 from t3_orchestrator.ledger import TaskLedger, default_ledger_root
 from t3_orchestrator.t3_client import McpT3Client, T3Client, T3Error
 
@@ -189,6 +191,7 @@ def cmd_status(args: argparse.Namespace, client: T3Client | None = None) -> int:
     t3_state, live_map = _reconcile_live_threads(tasks, client, args.offline)
     wakes = ledger.pending_wakes()
     incidents = ledger.open_incidents()
+    plan_rows = plan_quota_rows()
 
     waiting_person = [
         t for t in tasks
@@ -237,6 +240,7 @@ def cmd_status(args: argparse.Namespace, client: T3Client | None = None) -> int:
         "pending_wakes": len(wakes),
         "open_incidents": len(incidents),
         "live": live_map,
+        "plans": plan_rows,
     }
     if args.json:
         print(json.dumps(payload, indent=2))
@@ -244,6 +248,19 @@ def cmd_status(args: argparse.Namespace, client: T3Client | None = None) -> int:
 
     sched_label = f"{sched['backend']} ({'loaded' if sched['loaded'] else 'installed'})" if sched["installed"] else "not installed"
     print(f"First Mate Status | T3: {t3_state} | Automation: {status_flag} | Schedule: {sched_label} | Wakes: {len(wakes)} | Incidents: {len(incidents)}")
+    print("Plans:")
+    for row in plan_rows:
+        percent = "unknown" if row["percent"] is None else f"{row['percent']:g}%"
+        reset = display_reset(row["reset"])
+        if row["stale"]:
+            state_note = " (stale)"
+        elif row["reused"]:
+            state_note = " (reused cache)"
+        elif row["state"] != "fresh":
+            state_note = f" ({row['state']})"
+        else:
+            state_note = ""
+        print(f"  - {row['plan']}: {percent} reset {reset}{state_note}")
     detail = f" ({parallel['detail']})" if parallel["detail"] else ""
     print(
         f"Parallelism: {parallel['running_crew']} Crew Mates running | {len(parallel['ready'])} ready, not dispatched"

@@ -131,6 +131,25 @@ class PlanFailoverTests(unittest.TestCase):
         self.assertEqual(pf.Quota(19, None, None).reason("claude", False), "19% left")
         self.assertIsNone(pf.Quota(19, None, None).reason("claude", True))
 
+
+    def test_routing_checks_every_bounded_window_not_only_effective_percent(self):
+        now = 1_700_000_000
+        payload = quota_payload(now, {"claude": 60, "devin": 80, "codex": 80, "agy": 80, "grok": 80})
+        provider = next(row for row in payload["providers"] if row["provider"] == "claude")
+        available = provider["quotaSemantics"]["effectiveAvailability"][0]
+        available["boundedBy"] = ["five_hour", "seven_day"]
+        available["limitingWindowIds"] = ["seven_day"]
+        provider["windows"] = [
+            {"id": "five_hour", "label": "session", "percentRemaining": 5, "resetsAt": iso(now + 1800)},
+            {"id": "seven_day", "label": "week", "percentRemaining": 60, "resetsAt": iso(now + 5 * 24 * 3600)},
+        ]
+        parsed = pf.quotas(payload, now, hub=False)
+        self.assertEqual(parsed["claude"].reason("claude", False), "session 5% left")
+        dest, _, _ = pf.choose(
+            "backend", make_snapshot("codex"), {"changedAt": 0}, parsed, {lane: 0 for lane in pf.PLANS}, "codex", now
+        )
+        self.assertNotEqual(dest, "claude")
+
     def test_each_lane_exhausted_and_all_out_pauses_then_resumes(self):
         now = 1_700_000_000
         all_down = pf.quotas(

@@ -256,8 +256,17 @@ def read_quota():
         if (item.get("state") or {}).get("stale"):
             continue
         available = (item.get("quotaSemantics") or {}).get("effectiveAvailability") or []
-        rows[item.get("provider")] = {row.get("scope"): row for row in available}
+        windows = {window.get("id"): window for window in item.get("windows", [])}
+        rows[item.get("provider")] = {
+            row.get("scope"): {**row, "windows": windows} for row in available
+        }
     return rows
+
+
+def bound_window_rows(row):
+    windows = row.get("windows") or {}
+    keys = row.get("boundedBy") or row.get("limitingWindowIds") or []
+    return [(key, windows.get(key) or {}) for key in keys]
 
 
 def pick(kind, ambiguity=None, blast=None, check=None, difficulty=None, cfg=None, quota=None):
@@ -282,13 +291,28 @@ def pick(kind, ambiguity=None, blast=None, check=None, difficulty=None, cfg=None
         runway = row.get("runway") or {}
         floor = floor_spec.get("min_percent")
         reason = None
+        window_floor_miss = None
+        window_spent = False
+        for key, window in bound_window_rows(row):
+            window_percent = window.get("percentRemaining")
+            if type(window_percent) not in (int, float):
+                continue
+            label = window.get("label") or key
+            if floor is not None and window_percent < floor:
+                window_floor_miss = f"{label} {window_percent}% left, needs {floor}%"
+                break
+            if window_percent == 0:
+                window_spent = True
+                break
         if expired(profile):
             reason = f"plan ended {profile['expires']}"
         elif percent is None:
             reason = "quota unavailable or stale"
+        elif window_floor_miss:
+            reason = window_floor_miss
         elif floor is not None and percent < floor:
             reason = f"{percent}% left, needs {floor}%"
-        elif percent == 0 or runway.get("status") == "exhausted_now":
+        elif window_spent or percent == 0 or runway.get("status") == "exhausted_now":
             reason = "quota spent"
         elif (
             runway.get("status") == "projected_exhaustion"
