@@ -165,6 +165,17 @@ class QuotaReviewFindingTests(unittest.TestCase):
         self.assertIsNone(dest)
         self.assertEqual(reason, "current plan quota unavailable")
 
+    def test_target_missing_from_t3_still_moves_when_its_quota_is_unknown(self):
+        now = 1_800_000_000
+        plans = {lane: pf.Quota(80, refreshed=now) for lane in pf.PLANS}
+        plans["codex"] = pf.Quota()
+        eligible = set(pf.PLANS) - {"codex"}
+        destination, reason, _ = pf.choose(
+            "backend", make_snapshot("codex"), {}, plans, {lane: 0 for lane in pf.PLANS}, "claude", now,
+            eligible=eligible, supported=False,
+        )
+        self.assertEqual((destination, reason), ("devin", "current target unavailable in T3"))
+
     def test_paused_failover_does_not_send_hub_notice(self):
         now = 1_700_000_000
         plans = pf.quotas(quota_payload(now, healthy_specs(now)), now, hub=False)
