@@ -137,7 +137,9 @@
     "writing_tiers": {
       "codex": "top",
       "agy": "hard",
-      "grok": "hard"
+      "grok": "hard",
+      "devin_astra": "top",
+      "devin_neon": "hard"
     },
     "only": {
       "fable": ["claude"],
@@ -154,7 +156,12 @@
       "agy": "plan-worker or T3 antigravity thread",
       "grok": "plan-worker or T3 Grok Build thread",
       "devin": "agent-dispatch (Devin CLI)",
-      "devin_claude": "T3 delegate_task (acpRegistry_devin)"
+      "devin_claude": "T3 delegate_task (acpRegistry_devin)",
+      "devin_astra": "T3 delegate_task (acpRegistry_devin, same quota as devin)",
+      "devin_sol": "T3 delegate_task (acpRegistry_devin, same quota as devin)",
+      "devin_neon": "T3 delegate_task (acpRegistry_devin, same quota as devin)",
+      "devin_sonnet": "T3 delegate_task (acpRegistry_devin, same quota as devin)",
+      "devin_terra": "T3 delegate_task (acpRegistry_devin, same quota as devin)"
     }
   }
 }

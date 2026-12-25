@@ -17,7 +17,9 @@
         {"harness": "codex", "model": "gpt-6.2-sol", "effort": "medium"},
         {"harness": "agy", "model": "gemini-4-neon-medium"},
         {"harness": "grok", "model": "grok-4.7", "effort": "medium", "floor": {"scope": "all_products", "min_percent": 41}},
-        {"harness": "devin", "model": "swe-2-1-medium", "effort": "medium", "quota_scope": "included_quota"}
+        {"harness": "devin", "model": "swe-2-1-medium", "effort": "medium", "quota_scope": "included_quota"},
+        {"harness": "devin", "provider": "devin_terra", "model": "gpt-6-1-terra-medium", "effort": "medium", "quota_provider": "devin", "quota_scope": "included_quota"},
+        {"harness": "devin", "provider": "devin_sonnet", "model": "claude-sonnet-5-6-medium", "effort": "medium", "quota_provider": "devin", "quota_scope": "included_quota"}
       ]
     },
     {
@@ -27,6 +29,8 @@
         {"harness": "codex", "model": "gpt-6.2-sol", "effort": "high"},
         {"harness": "agy", "model": "gemini-4-neon-high"},
         {"harness": "grok", "model": "grok-4.7", "effort": "high", "floor": {"scope": "all_products", "min_percent": 41}},
+        {"harness": "devin", "provider": "devin_sol", "model": "gpt-6-2-sol-medium", "effort": "high", "quota_provider": "devin", "quota_scope": "included_quota"},
+        {"harness": "devin", "provider": "devin_neon", "model": "gemini-4-neon-high", "effort": "high", "quota_provider": "devin", "quota_scope": "included_quota"},
         {"harness": "devin", "model": "swe-2-1-high", "effort": "high", "quota_scope": "included_quota"}
       ]
     },
@@ -36,7 +40,8 @@
         {"harness": "claude", "model": "fable", "effort": "high"},
         {"harness": "codex", "model": "gpt-6.3-astra", "effort": "high"},
         {"harness": "agy", "model": "gemini-4-neon-high"},
-        {"harness": "grok", "model": "grok-4.7", "effort": "high", "floor": {"scope": "all_products", "min_percent": 41}}
+        {"harness": "grok", "model": "grok-4.7", "effort": "high", "floor": {"scope": "all_products", "min_percent": 41}},
+        {"harness": "devin", "provider": "devin_astra", "model": "gpt-6-3-astra-medium", "effort": "high", "quota_provider": "devin", "quota_scope": "included_quota"}
       ]
     }
   ]

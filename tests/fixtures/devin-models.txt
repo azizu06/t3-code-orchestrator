@@ -1,0 +1,167 @@
+SWE-2.1 (swe-2.1)
+  swe-2-1-medium            SWE-2.1 Medium            [262K context, Free]
+  swe-2-1                   SWE-2.1                   [262K context, Free]
+  swe-2-1-low               SWE-2.1 Low               [262K context, Free]
+  swe-2-1-high              SWE-2.1 High              [262K context, Free]
+  swe-2-1-xhigh             SWE-2.1 XHigh             [262K context, Free]
+  swe-2-1-max               SWE-2.1 Max               [262K context, Free]
+  swe-2-1-medium-lightning  SWE-2.1 Ultrafast Medium  [262K context, $5 / 1M Input · $0.5 / 1M Cached input · $25 / 1M Output]
+  swe-2-1-lightning         SWE-2.1 Ultrafast         [262K context, $5 / 1M Input · $0.5 / 1M Cached input · $25 / 1M Output]
+  swe-2-1-high-lightning    SWE-2.1 Ultrafast High    [262K context, $5 / 1M Input · $0.5 / 1M Cached input · $25 / 1M Output]
+  swe-2-1-priority          SWE-2.1 Priority          [262K context, $0.5 / 1M Input · $0.05 / 1M Cached input · $2.5 / 1M Output]
+  swe-2-1-medium-priority   SWE-2.1 Medium Priority   [262K context, $0.5 / 1M Input · $0.05 / 1M Cached input · $2.5 / 1M Output]
+  swe-2-1-high-priority     SWE-2.1 High Priority     [262K context, $0.5 / 1M Input · $0.05 / 1M Cached input · $2.5 / 1M Output]
+
+SWE-2 Flash (swe-2-flash)
+  swe-2-flash-medium            SWE-2 Flash Medium            [262K context, Free]
+  swe-2-flash-high              SWE-2 Flash High              [262K context, Free]
+  swe-2-flash-max               SWE-2 Flash Max               [262K context, Free]
+  swe-2-flash-medium-lightning  SWE-2 Flash Medium Ultrafast  [262K context, $1 / 1M Input · $0.1 / 1M Cached input · $5 / 1M Output]
+  swe-2-flash-high-lightning    SWE-2 Flash High Ultrafast    [262K context, $1 / 1M Input · $0.1 / 1M Cached input · $5 / 1M Output]
+  swe-2-flash-medium-priority   SWE-2 Flash Medium Priority   [262K context, $0.1 / 1M Input · $0.01 / 1M Cached input · $0.5 / 1M Output]
+  swe-2-flash-high-priority     SWE-2 Flash High Priority     [262K context, $0.1 / 1M Input · $0.01 / 1M Cached input · $0.5 / 1M Output]
+
+Claude Fable 5.2 (claude-fable-5.2)
+  aliases: fable
+  claude-fable-5-2-medium       Claude Fable 5.2 Medium       [1M context, $8 / 1M Input · $0.2 / 1M Cached input · $40 / 1M Output]
+  claude-fable-5-2-low          Claude Fable 5.2 Low          [1M context, $8 / 1M Input · $0.2 / 1M Cached input · $40 / 1M Output]
+  claude-fable-5-2-high         Claude Fable 5.2 High         [1M context, $8 / 1M Input · $0.2 / 1M Cached input · $40 / 1M Output]
+  claude-fable-5-2-xhigh        Claude Fable 5.2 XHigh        [1M context, $8 / 1M Input · $0.2 / 1M Cached input · $40 / 1M Output]
+  claude-fable-5-2-max          Claude Fable 5.2 Max          [1M context, $8 / 1M Input · $0.2 / 1M Cached input · $40 / 1M Output]
+  claude-fable-5-2-medium-fast  Claude Fable 5.2 Medium Fast  [1M context, $16 / 1M Input · $0.4 / 1M Cached input · $80 / 1M Output]
+  claude-fable-5-2-high-fast    Claude Fable 5.2 High Fast    [1M context, $16 / 1M Input · $0.4 / 1M Cached input · $80 / 1M Output]
+
+Claude Opus 5.6 (claude-opus-5.6)
+  aliases: opus
+  claude-opus-5-6-medium       Claude Opus 5.6 Medium       [1M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output, new]
+  claude-opus-5-6-low          Claude Opus 5.6 Low          [1M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output, new]
+  claude-opus-5-6-high         Claude Opus 5.6 High         [1M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output, new]
+  claude-opus-5-6-xhigh        Claude Opus 5.6 XHigh        [1M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output, new]
+  claude-opus-5-6-max          Claude Opus 5.6 Max          [1M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output, new]
+  claude-opus-5-6-medium-fast  Claude Opus 5.6 Medium Fast  [1M context, $8 / 1M Input · $0.4 / 1M Cached input · $40 / 1M Output, new]
+  claude-opus-5-6-high-fast    Claude Opus 5.6 High Fast    [1M context, $8 / 1M Input · $0.4 / 1M Cached input · $40 / 1M Output, new]
+
+Claude Opus 5.5 (claude-opus-5.5)
+  claude-opus-5-5-medium       Claude Opus 5.5 Medium       [1M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output]
+  claude-opus-5-5-low          Claude Opus 5.5 Low          [1M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output]
+  claude-opus-5-5-high         Claude Opus 5.5 High         [1M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output]
+  claude-opus-5-5-xhigh        Claude Opus 5.5 XHigh        [1M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output]
+  claude-opus-5-5-max          Claude Opus 5.5 Max          [1M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output]
+  claude-opus-5-5-medium-fast  Claude Opus 5.5 Medium Fast  [1M context, $8 / 1M Input · $0.4 / 1M Cached input · $40 / 1M Output]
+  claude-opus-5-5-high-fast    Claude Opus 5.5 High Fast    [1M context, $8 / 1M Input · $0.4 / 1M Cached input · $40 / 1M Output]
+
+GPT-6.3 Astra (gpt-6.3-astra)
+  gpt-6-3-astra-medium           GPT-6.3 Astra Medium Thinking       [1.05M context, $8 / 1M Input · $0.4 / 1M Cached input · $40 / 1M Output]
+  gpt-6-3-astra-low              GPT-6.3 Astra Low Thinking          [1.05M context, $8 / 1M Input · $0.4 / 1M Cached input · $40 / 1M Output]
+  gpt-6-3-astra-high             GPT-6.3 Astra High Thinking         [1.05M context, $8 / 1M Input · $0.4 / 1M Cached input · $40 / 1M Output]
+  gpt-6-3-astra-xhigh            GPT-6.3 Astra XHigh Thinking        [1.05M context, $8 / 1M Input · $0.4 / 1M Cached input · $40 / 1M Output]
+  gpt-6-3-astra-max              GPT-6.3 Astra Max Thinking          [1.05M context, $8 / 1M Input · $0.4 / 1M Cached input · $40 / 1M Output]
+  gpt-6-3-astra-medium-priority  GPT-6.3 Astra Medium Thinking Fast  [1.05M context, $16 / 1M Input · $0.8 / 1M Cached input · $80 / 1M Output]
+  gpt-6-3-astra-high-priority    GPT-6.3 Astra High Thinking Fast    [1.05M context, $16 / 1M Input · $0.8 / 1M Cached input · $80 / 1M Output]
+
+GPT-6.2 Astra (gpt-6.2-astra)
+  gpt-6-2-astra-medium           GPT-6.2 Astra Medium Thinking       [1.05M context, $8 / 1M Input · $0.4 / 1M Cached input · $40 / 1M Output]
+  gpt-6-2-astra-low              GPT-6.2 Astra Low Thinking          [1.05M context, $8 / 1M Input · $0.4 / 1M Cached input · $40 / 1M Output]
+  gpt-6-2-astra-high             GPT-6.2 Astra High Thinking         [1.05M context, $8 / 1M Input · $0.4 / 1M Cached input · $40 / 1M Output]
+  gpt-6-2-astra-xhigh            GPT-6.2 Astra XHigh Thinking        [1.05M context, $8 / 1M Input · $0.4 / 1M Cached input · $40 / 1M Output]
+  gpt-6-2-astra-max              GPT-6.2 Astra Max Thinking          [1.05M context, $8 / 1M Input · $0.4 / 1M Cached input · $40 / 1M Output]
+  gpt-6-2-astra-medium-priority  GPT-6.2 Astra Medium Thinking Fast  [1.05M context, $16 / 1M Input · $0.8 / 1M Cached input · $80 / 1M Output]
+  gpt-6-2-astra-high-priority    GPT-6.2 Astra High Thinking Fast    [1.05M context, $16 / 1M Input · $0.8 / 1M Cached input · $80 / 1M Output]
+
+GPT-6 Luna (gpt-6-luna)
+  gpt-6-luna-medium           GPT-6 Luna Medium Thinking       [1M context, $0.1 / 1M Input · $0.01 / 1M Cached input · $0.5 / 1M Output]
+  gpt-6-luna-none             GPT-6 Luna No Thinking           [1M context, $0.1 / 1M Input · $0.01 / 1M Cached input · $0.5 / 1M Output]
+  gpt-6-luna-low              GPT-6 Luna Low Thinking          [1M context, $0.1 / 1M Input · $0.01 / 1M Cached input · $0.5 / 1M Output]
+  gpt-6-luna-high             GPT-6 Luna High Thinking         [1M context, $0.1 / 1M Input · $0.01 / 1M Cached input · $0.5 / 1M Output]
+  gpt-6-luna-xhigh            GPT-6 Luna XHigh Thinking        [1M context, $0.1 / 1M Input · $0.01 / 1M Cached input · $0.5 / 1M Output]
+  gpt-6-luna-max              GPT-6 Luna Max Thinking          [1M context, $0.1 / 1M Input · $0.01 / 1M Cached input · $0.5 / 1M Output]
+  gpt-6-luna-none-priority    GPT-6 Luna No Thinking Fast      [1M context, $0.2 / 1M Input · $0.02 / 1M Cached input · $1 / 1M Output]
+  gpt-6-luna-medium-priority  GPT-6 Luna Medium Thinking Fast  [1M context, $0.2 / 1M Input · $0.02 / 1M Cached input · $1 / 1M Output]
+  gpt-6-luna-high-priority    GPT-6 Luna High Thinking Fast    [1M context, $0.2 / 1M Input · $0.02 / 1M Cached input · $1 / 1M Output]
+
+Kimi K3.1 Pro (kimi-k3.1-pro)
+  kimi-k3-1-pro-max     Kimi K3.1 Pro Max     [1.05M context, $2 / 1M Input · $0.2 / 1M Cached input · $10 / 1M Output]
+  kimi-k3-1-pro-low     Kimi K3.1 Pro Low     [1.05M context, $2 / 1M Input · $0.2 / 1M Cached input · $10 / 1M Output]
+  kimi-k3-1-pro-medium  Kimi K3.1 Pro Medium  [1.05M context, $2 / 1M Input · $0.2 / 1M Cached input · $10 / 1M Output]
+  kimi-k3-1-pro-high    Kimi K3.1 Pro High    [1.05M context, $2 / 1M Input · $0.2 / 1M Cached input · $10 / 1M Output]
+
+Claude Sonnet 5.6 (claude-sonnet-5.6)
+  aliases: claude, sonnet
+  claude-sonnet-5-6-medium  Claude Sonnet 5.6 Medium  [1M context, $2 / 1M Input · $0.1 / 1M Cached input · $10 / 1M Output, new]
+  claude-sonnet-5-6-low     Claude Sonnet 5.6 Low     [1M context, $2 / 1M Input · $0.1 / 1M Cached input · $10 / 1M Output, new]
+  claude-sonnet-5-6-high    Claude Sonnet 5.6 High    [1M context, $2 / 1M Input · $0.1 / 1M Cached input · $10 / 1M Output, new]
+  claude-sonnet-5-6-xhigh   Claude Sonnet 5.6 XHigh   [1M context, $2 / 1M Input · $0.1 / 1M Cached input · $10 / 1M Output, new]
+  claude-sonnet-5-6-max     Claude Sonnet 5.6 Max     [1M context, $2 / 1M Input · $0.1 / 1M Cached input · $10 / 1M Output, new]
+
+Claude Haiku 5.5 (claude-haiku-5.5)
+  claude-haiku-5-5-low     Claude Haiku 5.5 Low     [1M context, $0.1 / 1M Input · $0.01 / 1M Cached input · $0.5 / 1M Output]
+  claude-haiku-5-5-medium  Claude Haiku 5.5 Medium  [1M context, $0.1 / 1M Input · $0.01 / 1M Cached input · $0.5 / 1M Output]
+  claude-haiku-5-5-high    Claude Haiku 5.5 High    [1M context, $0.1 / 1M Input · $0.01 / 1M Cached input · $0.5 / 1M Output]
+  claude-haiku-5-5-xhigh   Claude Haiku 5.5 XHigh   [1M context, $0.1 / 1M Input · $0.01 / 1M Cached input · $0.5 / 1M Output]
+  claude-haiku-5-5-max     Claude Haiku 5.5 Max     [1M context, $0.1 / 1M Input · $0.01 / 1M Cached input · $0.5 / 1M Output]
+
+Gemini 4 Hydrogen (gemini-4-hydrogen)
+  gemini-4-hydrogen-low     Gemini 4 Hydrogen Low     [1.05M context, $1.5 / 1M Input · $0.08 / 1M Cached input · $7.5 / 1M Output]
+  gemini-4-hydrogen-medium  Gemini 4 Hydrogen Medium  [1.05M context, $1.5 / 1M Input · $0.08 / 1M Cached input · $7.5 / 1M Output]
+  gemini-4-hydrogen-high    Gemini 4 Hydrogen High    [1.05M context, $1.5 / 1M Input · $0.08 / 1M Cached input · $7.5 / 1M Output]
+  gemini-4-hydrogen-xhigh   Gemini 4 Hydrogen XHigh   [1.05M context, $1.5 / 1M Input · $0.08 / 1M Cached input · $7.5 / 1M Output]
+
+Gemini 4 Neon (gemini-4-neon)
+  gemini-4-neon-low     Gemini 4 Neon Low     [1.05M context, $3 / 1M Input · $0.15 / 1M Cached input · $15 / 1M Output]
+  gemini-4-neon-medium  Gemini 4 Neon Medium  [1.05M context, $3 / 1M Input · $0.15 / 1M Cached input · $15 / 1M Output]
+  gemini-4-neon-high    Gemini 4 Neon High    [1.05M context, $3 / 1M Input · $0.15 / 1M Cached input · $15 / 1M Output]
+  gemini-4-neon-xhigh   Gemini 4 Neon XHigh   [1.05M context, $3 / 1M Input · $0.15 / 1M Cached input · $15 / 1M Output]
+
+Gemini Helium (gemini-helium)
+  gemini-helium-minimal  Gemini Helium Minimal  [1.05M context, $1.5 / 1M Input · $0.08 / 1M Cached input · $7.5 / 1M Output, new]
+  gemini-helium-low      Gemini Helium Low      [1.05M context, $1.5 / 1M Input · $0.08 / 1M Cached input · $7.5 / 1M Output, new]
+  gemini-helium-medium   Gemini Helium Medium   [1.05M context, $1.5 / 1M Input · $0.08 / 1M Cached input · $7.5 / 1M Output, new]
+  gemini-helium-high     Gemini Helium High     [1.05M context, $1.5 / 1M Input · $0.08 / 1M Cached input · $7.5 / 1M Output, new]
+  gemini-helium-xhigh    Gemini Helium XHigh    [1.05M context, $1.5 / 1M Input · $0.08 / 1M Cached input · $7.5 / 1M Output, new]
+
+GPT-6.2 Sol (gpt-6.2-sol)
+  gpt-6-2-sol-low              GPT-6.2 Sol Low Thinking          [1.05M context, $2 / 1M Input · $0.1 / 1M Cached input · $10 / 1M Output]
+  gpt-6-2-sol-medium           GPT-6.2 Sol Medium Thinking       [1.05M context, $2 / 1M Input · $0.1 / 1M Cached input · $10 / 1M Output]
+  gpt-6-2-sol-high             GPT-6.2 Sol High Thinking         [1.05M context, $2 / 1M Input · $0.1 / 1M Cached input · $10 / 1M Output]
+  gpt-6-2-sol-xhigh            GPT-6.2 Sol XHigh Thinking        [1.05M context, $2 / 1M Input · $0.1 / 1M Cached input · $10 / 1M Output]
+  gpt-6-2-sol-max              GPT-6.2 Sol Max Thinking          [1.05M context, $2 / 1M Input · $0.1 / 1M Cached input · $10 / 1M Output]
+  gpt-6-2-sol-medium-priority  GPT-6.2 Sol Medium Thinking Fast  [1.05M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output]
+  gpt-6-2-sol-high-priority    GPT-6.2 Sol High Thinking Fast    [1.05M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output]
+
+GPT-6.1 Sol (gpt-6.1-sol)
+  gpt-6-1-sol-low              GPT-6.1 Sol Low Thinking          [1M context, $2 / 1M Input · $0.1 / 1M Cached input · $10 / 1M Output]
+  gpt-6-1-sol-medium           GPT-6.1 Sol Medium Thinking       [1M context, $2 / 1M Input · $0.1 / 1M Cached input · $10 / 1M Output]
+  gpt-6-1-sol-high             GPT-6.1 Sol High Thinking         [1M context, $2 / 1M Input · $0.1 / 1M Cached input · $10 / 1M Output]
+  gpt-6-1-sol-xhigh            GPT-6.1 Sol XHigh Thinking        [1M context, $2 / 1M Input · $0.1 / 1M Cached input · $10 / 1M Output]
+  gpt-6-1-sol-max              GPT-6.1 Sol Max Thinking          [1M context, $2 / 1M Input · $0.1 / 1M Cached input · $10 / 1M Output]
+  gpt-6-1-sol-medium-priority  GPT-6.1 Sol Medium Thinking Fast  [1M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output]
+  gpt-6-1-sol-high-priority    GPT-6.1 Sol High Thinking Fast    [1M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output]
+
+GPT-6.1 Terra (gpt-6.1-terra)
+  gpt-6-1-terra-low              GPT-6.1 Terra Low Thinking          [1M context, $1 / 1M Input · $0.05 / 1M Cached input · $5 / 1M Output]
+  gpt-6-1-terra-medium           GPT-6.1 Terra Medium Thinking       [1M context, $1 / 1M Input · $0.05 / 1M Cached input · $5 / 1M Output]
+  gpt-6-1-terra-high             GPT-6.1 Terra High Thinking         [1M context, $1 / 1M Input · $0.05 / 1M Cached input · $5 / 1M Output]
+  gpt-6-1-terra-xhigh            GPT-6.1 Terra XHigh Thinking        [1M context, $1 / 1M Input · $0.05 / 1M Cached input · $5 / 1M Output]
+  gpt-6-1-terra-max              GPT-6.1 Terra Max Thinking          [1M context, $1 / 1M Input · $0.05 / 1M Cached input · $5 / 1M Output]
+  gpt-6-1-terra-medium-priority  GPT-6.1 Terra Medium Thinking Fast  [1M context, $2 / 1M Input · $0.1 / 1M Cached input · $10 / 1M Output]
+  gpt-6-1-terra-high-priority    GPT-6.1 Terra High Thinking Fast    [1M context, $2 / 1M Input · $0.1 / 1M Cached input · $10 / 1M Output]
+
+Grok 4.7 (grok-4.7)
+  grok-4-7-low     Grok 4.7 Low     [500K context, $2 / 1M Input · $0.5 / 1M Cached input · $6 / 1M Output]
+  grok-4-7-medium  Grok 4.7 Medium  [500K context, $2 / 1M Input · $0.5 / 1M Cached input · $6 / 1M Output]
+  grok-4-7-high    Grok 4.7 High    [500K context, $2 / 1M Input · $0.5 / 1M Cached input · $6 / 1M Output]
+  grok-4-7-xhigh   Grok 4.7 XHigh   [500K context, $2 / 1M Input · $0.5 / 1M Cached input · $6 / 1M Output]
+
+Muse Wonder (muse-wonder)
+  muse-wonder-1-0-minimal  Muse Wonder Minimal  [1.05M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output]
+  muse-wonder-1-0-low      Muse Wonder Low      [1.05M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output]
+  muse-wonder-1-0-medium   Muse Wonder Medium   [1.05M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output]
+  muse-wonder-1-0-high     Muse Wonder High     [1.05M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output]
+  muse-wonder-1-0-xhigh    Muse Wonder XHigh    [1.05M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output]
+  muse-wonder-1-0-max      Muse Wonder Max      [1.05M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output]
+
+DeepSeek V4.1 Flash 1214 (deepseek-v4.1-flash-1214)
+  deepseek-v4-1-flash-1214-none  DeepSeek V4.1 Flash 1214 None  [1.05M context, $0.3 / 1M Input · $0.01 / 1M Cached input · $1.2 / 1M Output]
+  deepseek-v4-1-flash-1214-low   DeepSeek V4.1 Flash 1214 Low   [1.05M context, $0.3 / 1M Input · $0.01 / 1M Cached input · $1.2 / 1M Output]
+  deepseek-v4-1-flash-1214-high  DeepSeek V4.1 Flash 1214 High  [1.05M context, $0.3 / 1M Input · $0.01 / 1M Cached input · $1.2 / 1M Output]
+  deepseek-v4-1-flash-1214-max   DeepSeek V4.1 Flash 1214 Max   [1.05M context, $0.3 / 1M Input · $0.01 / 1M Cached input · $1.2 / 1M Output]
