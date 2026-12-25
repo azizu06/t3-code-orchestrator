@@ -592,6 +592,9 @@ async function verbThreads(flags) {
     delete args.allProjects;
     args.projectId = flags.project;
   }
+  if (typeof flags['client-request-id'] === 'string') {
+    args.clientRequestId = flags['client-request-id'];
+  }
   const listed = await session.call('t3_thread_list', args);
   return { ok: true, threads: listed?.threads ?? [], nextCursor: listed?.nextCursor ?? null };
 }
