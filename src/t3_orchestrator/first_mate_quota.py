@@ -111,10 +111,8 @@ def plan_quota_rows(now: float | None = None) -> list[dict[str, Any]]:
     states: dict[str, dict[str, Any]] = {}
     providers: dict[str, dict[str, Any]] = {}
     if payload is not None:
-        try:
+        if isinstance(payload.get("providers"), list):
             parsed = quotas(payload, stamp, hub=False)
-        except ValueError:
-            pass
         for provider in payload.get("providers") or []:
             if isinstance(provider, dict) and isinstance(provider.get("provider"), str):
                 providers[provider["provider"]] = provider
