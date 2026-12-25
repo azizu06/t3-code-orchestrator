@@ -39,11 +39,11 @@ export const REQUIRED_TOOLS = [
   't3_thread_list',
   't3_thread_wait',
   't3_thread_configure',
-  't3_thread_group',
   't3_thread_organize',
   't3_thread_interrupt',
   't3_pending_request',
 ];
+export const OPTIONAL_TOOLS = ['t3_thread_group'];
 const SCOPES = [
   'orchestration:read',
   'orchestration:operate',
@@ -414,6 +414,7 @@ export async function gate(session, cred) {
     serverVersion: envRead?.serverVersion ?? version,
     environmentId,
     tools: [...names].sort(),
+    threadGroups: names.has('t3_thread_group'),
   };
 }
 
@@ -554,6 +555,7 @@ async function verbStatus(flags) {
     environmentId: g.environmentId,
     serverVersion: g.serverVersion,
     toolCount: g.tools.length,
+    threadGroups: g.threadGroups,
     ...(cred.warning ? { credentialWarning: cred.warning } : {}),
   };
 }

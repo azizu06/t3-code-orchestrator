@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "project_root": "/path/to/your/workspace",
+  "group": {
+    "id": "00000000-0000-4000-8000-000000000010",
+    "name": "hub"
+  },
+  "opt_ins": {
+    "create_threads": false,
+    "watcher_enabled": false,
+    "auto_continue": false,
+    "auto_plan_switch": false,
+    "auto_replace": false,
+    "hooks_enabled": false
+  },
+  "watcher": {
+    "ack_timeout_secs": 300,
+    "stuck_after_secs": 1800,
+    "review_reminder_secs": 1800,
+    "pause_file": null
+  },
+  "roles_dir": "~/.config/t3-orchestrator/roles",
+  "off_switch": "~/.config/t3-orchestrator/disabled"
+}
