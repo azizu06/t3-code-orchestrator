@@ -10,6 +10,7 @@ Starter examples with invented IDs live in [`examples/config/`](../examples/conf
 - `t3-mcp-token` (mode `0600`) stores the local OAuth token paired by `node js/t3-mcp.mjs login`.
 - `hierarchy.json` defines your Hub thread ID, Second Mate role names and thread IDs, the T3 sidebar group ID, and the explicit `managed_failover_roles` allowlist. Adding a role to `roles` documents ownership without giving it automatic switch authority until you also add it to `managed_failover_roles`. Optional `domains` maps a role to words that identify its work for the Hub dispatch budget.
 - `routing.json` and `dispatch-rules.json` map task kinds, three-axis scores, and difficulty tiers to models, efforts, and quota floors for `agent-route`. An optional `"expires": "YYYY-MM-DD"` on a dispatch profile is the last local day its plan may be picked; `plan-failover` also leaves a plan once all its profiles have expired.
+- `planner.json` (optional) overrides keys from `data/planner.json` for `agent-plan`. See [planning.md](planning.md).
 - `failover.json` sets an optional markdown `pause_file` for `plan-failover` and `mate-status --check`.
 - `delegate-guard.json` configures per-provider quota floors, minimum runway seconds, and native model exclusions for `t3-delegate-guard`, plus `hub_budget` and `max_sleep_seconds` for `t3-delegate-guard --hub-guard`.
 - `hub-deliver.json` and `quiet-windows.json` configure the Hub thread ID, digest cadence, timezone, optional pause file, and quiet windows for `t3-hub-deliver`.

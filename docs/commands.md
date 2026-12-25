@@ -26,11 +26,12 @@
 
 ## Supporting commands
 
-All fourteen lower-level commands remain available and share config and state under `~/.config/t3-orchestrator/` and `~/.local/state/t3-orchestrator/`.
+All fifteen lower-level commands remain available and share config and state under `~/.config/t3-orchestrator/` and `~/.local/state/t3-orchestrator/`.
 
 | Command | Role |
 | --- | --- |
 | `agent-route` | Deterministic model and effort selection from task difficulty or three-axis score, plus `--pick` quota ranking and `--check-rules` / `--repair-rules`. |
+| `agent-plan` | Splits a brief into parallel pieces with one planner call, checks the plan with code, prints launch calls for ready pieces and logs results. See [planning.md](planning.md). |
 | `t3-delegate-guard` | Pre-tool hook for Claude Code, Codex, Devin, and `acp-mcp-call` shell calls. Validates targets, `T3-PIN` lines, policy exclusions, and fresh quota floors. `--hub-guard` applies the [Hub dispatch budget and sleep limit](operations.md#hub-dispatch-budget-and-sleep-limit). |
 | `plan-failover` | Quota rotation and single-shot limit recovery for managed Hub and Second Mate threads via the local T3 bundle (macOS). Supports `--dry-run`, `--watch-active`, and `--check-adapter`. |
 | `agent-dispatch` | Locked multi-plan CLI worker dispatcher with SHA-256 replay protection, exclusive resource leases, and single-slot Antigravity locking. |

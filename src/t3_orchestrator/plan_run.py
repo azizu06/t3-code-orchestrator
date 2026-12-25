@@ -68,9 +68,17 @@ def others(run_id: str) -> dict:
     return held
 
 
-def whole(brief: str, kind: str, difficulty: str) -> dict:
+def known_models(config: dict) -> list:
+    """Return the model rows, or none when no catalog was ever read."""
+    try:
+        return model_table.table(config)["models"]
+    except ValueError:
+        return []
+
+
+def whole(brief: str, kind: str, difficulty: str, text: str = "Do the whole brief.") -> dict:
     """Return the brief as one validated piece."""
-    task = {"id": "T1", "title": brief.strip().splitlines()[0][:80].ljust(3, "."), "task": "Do the whole brief.", "kind": kind,
+    task = {"id": "T1", "title": brief.strip().splitlines()[0][:80].ljust(3, "."), "task": text, "kind": kind,
             "difficulty": difficulty, "writes": [], "after": [], "verify": "Checks named in the brief"}
     return rules.load_plan({"tasks": [task]}, split=True)[0]
 
@@ -97,13 +105,13 @@ def create(brief: str, directory: str, kind: str, difficulty: str, split=None, s
     config = context.config if context else model_table.load_config()
     if len(brief) > config["brief_chars"]:
         raise ValueError(f"the brief has {len(brief)} characters and the limit is {config['brief_chars']}; send a shorter one")
-    context = context or rules.context_now(config, model_table.table(config)["models"])
+    context = context or rules.context_now(config, known_models(config))
     notes, info = [], {}
     if split is not None:
         tasks, source = rules.load_plan(split, split=True), "sender"
-    elif single or planner.single_step(brief):
+    elif context.models and (single or planner.single_step(brief)):
         source = "single"
-        tasks = [whole(brief, kind, difficulty)]
+        tasks = [whole(brief, kind, difficulty, brief.strip()[:1500].ljust(10, "."))]
     else:
         source = "planner"
         try:
@@ -419,7 +427,7 @@ def main(argv=None) -> int:
             with open_run(args.run) as run:
                 if (config_dir() / "disabled").exists():
                     raise ValueError("t3-orchestrator is paused; remove its disabled file first")
-                context = rules.context_now(config, model_table.table(config)["models"], others(args.run))
+                context = rules.context_now(config, known_models(config), others(args.run))
                 if args.command == "done":
                     finish(run, args.task, args.result, args.note, context)
                 calls, waits = launch_ready(run, context)

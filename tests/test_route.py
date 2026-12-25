@@ -52,7 +52,7 @@ class RouteTests(unittest.TestCase):
         }
         tier, ranked, skipped = route.pick("review", difficulty="medium", quota=quota)
         self.assertEqual(tier, "medium")
-        self.assertEqual([row[0] for row in ranked], ["codex", "devin", "claude"])
+        self.assertEqual([row[0] for row in ranked], ["codex", "devin", "devin_terra", "devin_sonnet", "claude"])
         skip_map = {provider: reason for provider, _, reason in skipped}
         self.assertIn("grok", skip_map)
         self.assertIn("agy", skip_map)
@@ -115,6 +115,30 @@ class RouteTests(unittest.TestCase):
         message = route.repair_rules(cfg)
         self.assertIn("restored the last valid rules", message)
         self.assertEqual(route.parse_rules(rules_file, cfg)["medium"]["claude"]["model"], "sonnet")
+
+    def test_devin_offers_other_vendors_for_writing_and_hard_work(self):
+        quota = {"devin": {"included_quota": {"effectivePercentRemaining": 75, "selection": {"spendPriority": 4}}}}
+        for kind, tier, wanted in (("writing", "hard", {"devin_astra", "devin_neon"}), ("engineering", "hard", {"devin_sol", "devin_neon", "devin"}),
+                                   ("engineering", "top", {"devin_astra"}), ("review", "medium", {"devin", "devin_terra", "devin_sonnet"})):
+            with self.subTest(kind=kind, tier=tier):
+                self.assertEqual({row[0] for row in route.pick(kind, difficulty=tier, quota=quota)[1]}, wanted)
+
+    def test_a_small_claude_plan_takes_heavy_work_last(self):
+        cfg = route.load()
+        cfg["providers"]["claude_limit"] = {
+            "starts": "2000-01-01T00:00:00+00:00", "row": "devin_claude", "last_resort": ["top"],
+            "plan": {"quota_provider": "devin", "quota_scope": "included_quota"},
+            "moved": {tier: {"model": "claude-fable-5-2-medium", "effort": "high"} for tier in ("hard", "top")},
+            "normal_quota_kinds": [], "not_for": ["computer-use"],
+        }
+        rows = {"claude": ("all_models", 9), "devin": ("included_quota", 4)}
+        quota = {plan: {scope: {"effectivePercentRemaining": 75, "selection": {"spendPriority": priority}}}
+                 for plan, (scope, priority) in rows.items()}
+        order = [row[:2] for row in route.pick("engineering", difficulty="top", cfg=cfg, quota=quota)[1]]
+        self.assertEqual((order[0], order[-1]), (("devin_claude", "claude-fable-5-2-medium"), ("claude", "fable")))
+        self.assertNotIn("claude", [row[0] for row in route.pick("engineering", difficulty="hard", cfg=cfg, quota=quota)[1]])
+        self.assertEqual(route.moved_route("engineering", None, None, None, "top", cfg)[0], "devin_claude")
+        self.assertEqual(route.resolve("engineering", difficulty="top", cfg=cfg)[0], "fable")
 
     def test_host_only_and_claude_refusal(self):
         with self.assertRaises(ValueError):

@@ -120,9 +120,9 @@ def plan_profiles(kind, difficulty, cfg):
     profiles["claude"] = {**profiles["claude"], **limit.get("claude", {}).get(difficulty, {})}
     moved = limit.get("moved", {}).get(difficulty)
     if moved:
-        if kind not in limit.get("stays", {}).get(difficulty, []):
+        if kind not in limit.get("stays", {}).get(difficulty, []) and difficulty not in limit.get("last_resort", []):
             del profiles["claude"]
-        if kind not in limit.get("not_for", []) and (kind != "writing" or "claude" not in profiles):
+        if kind not in limit.get("not_for", []):
             profiles = {limit["row"]: {**limit["plan"], **moved}, **profiles}
     return profiles
 
@@ -134,7 +134,8 @@ def moved_route(kind, ambiguity, blast, check, difficulty, cfg):
         return None
     level = difficulty_for(kind, ambiguity, blast, check, difficulty, cfg)
     profiles, row = plan_profiles(kind, level, cfg), limit["row"]
-    if "claude" in profiles or row not in profiles:
+    kept = kind in limit.get("stays", {}).get(level, [])
+    if row not in profiles or (kept and "claude" in profiles):
         return None
     model, effort = profiles[row]["model"], effort_of(row, profiles[row], level, cfg)
     flags = "" if difficulty else f"ambiguity={ambiguity} blast={blast} check={check} "
@@ -327,6 +328,8 @@ def print_pick(kind, ambiguity, blast, check, difficulty=None):
             f"{number} {provider} {model} effort={effort} left={left} "
             f"priority={'unknown' if priority is None else priority} via {via}{limit}"
         )
+        if provider == "claude" and tier in (claude_limit(cfg) or {}).get("last_resort", []):
+            print("  first prompt line: " + route_line(kind, ambiguity, blast, check, False, model, effort, difficulty))
     for provider, model, reason in skipped:
         print(f"skip {provider} {model}: {reason}")
     print("Several tasks at once: give one to each plan down this list before giving any plan a second.")

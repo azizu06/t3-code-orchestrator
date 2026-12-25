@@ -87,6 +87,25 @@ class RunTests(unittest.TestCase):
         with self.assertRaises(planner.PlannerDown):
             planner.plan(BRIEF, context(), tmp_dir(), caller=down, clock=lambda: next(ticks))
 
+    def test_no_model_catalog_still_reaches_agent_route(self):
+        ctx = context()
+        ctx.models = []
+        ranked = [("devin_claude", "claude-opus-5-6-medium", 80, 1.0, "high")]
+        with patch.object(route, "pick", return_value=("hard", ranked, [])):
+            for brief in (BRIEF, "Rename foo to bar."):
+                run = self.create(ctx=ctx, brief=brief)
+                target = plan_run.launch_ready(run, ctx)[0][0]["arguments"]["target"]
+                self.assertEqual((run["source"], target["model"]), ("agent-route", "claude-opus-5-6-medium"))
+
+    def test_a_short_brief_that_sends_something_is_held(self):
+        run = self.create(brief="Send the email to the recruiter now.")
+        self.assertIn("send", run["tasks"][0]["hold"])
+
+    def test_results_of_planned_pieces_are_not_imported_twice(self):
+        self.assertTrue(outcomes.OWN_RUN.search("node:delegate-task%3A20261225-1-ab%3AT1%3Awork%3A1"))
+        self.assertTrue(outcomes.OWN_RUN.search("node:delegate-task%253A1-ab%253AT1%253Areview%253A2"))
+        self.assertFalse(outcomes.OWN_RUN.search("node:delegate-task%3Aquota-review-20261225"))
+
     def test_fallback_with_no_quota_launches_nothing(self):
         with patch.object(route, "pick", return_value=("medium", [], [("codex", "gpt-6.2-sol", "quota spent")])):
             run = self.create(lambda *_: ("", {}))
@@ -195,6 +214,29 @@ class RunTests(unittest.TestCase):
         plan_run.approve(run, "T1", "delete", "yes, delete those two folders")
         call = plan_run.launch_ready(run, context())[0][0]
         self.assertIn("yes, delete those two folders", call["arguments"]["task"])
+
+    def test_each_subscription_cli_is_called_without_tools(self):
+        plan = json.dumps({"tasks": [full(piece(1))]})
+        says = {
+            "codex": f"cat > /dev/null; while [ \"$1\" != -o ]; do shift; done; echo '{plan}' > \"$2\"",
+            "claude": "cat > /dev/null; echo '" + json.dumps({"result": plan, "usage": {"input_tokens": 9, "output_tokens": 2}}) + "'",
+            "devin": f"cp \"$XDG_CONFIG_HOME/devin/config.json\" {self.root}/seen.json; echo '{plan}'",
+        }
+        for name, script in says.items():
+            tool = self.root / "bin" / name
+            tool.parent.mkdir(exist_ok=True)
+            tool.write_text(f"#!/bin/sh\necho \"$@\" > {self.root}/{name}.args\n{script}\n")
+            tool.chmod(0o755)
+            config = {**CONFIG, "devin_planner_dir": str(self.root),
+                      "planners": [seat for seat in CONFIG["planners"] if seat["plan"] == name]}
+            ctx = context()
+            ctx.config = config
+            with self.subTest(name=name), patch.dict(os.environ, {"T3_ORCHESTRATOR_BIN_DIR": str(self.root / "bin")}):
+                tasks, info = planner.plan(BRIEF, ctx, str(self.root))
+                self.assertEqual((len(tasks), info["plan"], info["failures"]), (1, name, []))
+        self.assertIn("exec", json.loads((self.root / "seen.json").read_text())["permissions"]["deny"])
+        self.assertIn("read-only", (self.root / "codex.args").read_text())
+        self.assertIn("--tools", (self.root / "claude.args").read_text())
 
     def test_repo_files_skips_text_that_only_looks_like_a_path(self):
         text = "Merge ~5/6 PRs, see ~nobody-here and /no/such/place/x.py"

@@ -18,6 +18,7 @@ REFUSED = re.compile(r"\b403\b|can't help with that request|terms of service|con
 QUOTA = re.compile(r"quota|rate limit|usage limit|weekly usage|credits? exhaust|\b429\b", re.I)
 KIND = re.compile(r"ROUTE v1 .*?kind=(\S+)(?:.*?difficulty=(\w+))?")
 EFFORT_IDS = ("thought_level", "effort", "reasoningEffort", "reasoning_effort")
+OWN_RUN = re.compile(r"(?:work|review)(?:%(?:25)?3A|:)\d+$")
 WINDOW = 14 * 86400
 CODE_KINDS = {"mechanical", "bounded-impl", "engineering", "ui", "architecture"}
 
@@ -91,7 +92,7 @@ def from_t3(plans: dict, since: float) -> list[dict]:
         ):
             item = json.loads(raw)
             plan = by_provider.get(item.get("providerInstanceId"))
-            if not plan:
+            if not plan or OWN_RUN.search(item["id"]):
                 continue
             options = (item.get("modelSelection") or {}).get("options") or []
             effort = next((o["value"] for o in options if o["id"] in EFFORT_IDS), None)

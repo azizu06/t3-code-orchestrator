@@ -148,6 +148,8 @@ State lives under `~/.local/state/t3-orchestrator/`.
 | `first-mate watch --report-only` | config, `handoffs.sqlite`, T3 `/mcp` | sends nothing to T3; records incidents and pending wakes locally in `handoffs.sqlite` |
 | `first-mate watch --apply` / `recover --apply` | config, `handoffs.sqlite`, T3 `/mcp` | `handoffs.sqlite` and opted-in T3 continue, configure, archive, replace, or wake calls |
 | `first-mate wake ack` | `handoffs.sqlite` | marks wake acknowledged in `handoffs.sqlite` |
+| `agent-plan plan` | config, brief, tracked file names, T3 `/mcp`, `devin models`, `quota-axi` | `plans/`, `model-table.json`; spends quota on one planner call |
+| `agent-plan next` / `done` | `plans/`, T3 SQLite (read-only), `quota-axi`, free memory | `plans/`, `model-outcomes.jsonl`; prints launch calls and sends nothing |
 | `plan-failover` / `t3-hub-deliver` / `mate-status` | config, T3 SQLite/CLI, `quota-axi` | see [docs/commands.md](docs/commands.md) |
 
 `agent-dispatch`, `plan-worker` and `crew-batch` start coding CLIs that spend quota; run them only when asked.

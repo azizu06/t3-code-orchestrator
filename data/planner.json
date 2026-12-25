@@ -19,7 +19,7 @@
   "host_only": {
     "gui": ["claude", "codex"],
     "form": ["claude", "codex"],
-    "signed-in-chrome": ["claude", "codex"],
+    "signed-in-chrome": ["claude", "codex", "devin"],
     "image": ["codex"],
     "connector": ["claude"]
   },
