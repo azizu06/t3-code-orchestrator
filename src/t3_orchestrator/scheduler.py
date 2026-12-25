@@ -116,10 +116,10 @@ def _build_cron_block(interval_secs: int, watch_bin: str, log_path: Path) -> str
 
 
 def _candidate_backends(platform: str | None = None) -> tuple[str, ...]:
-    plat = platform or sys.platform
-    if plat == "darwin":
+    primary = detect_backend(platform)
+    if primary == "launchd":
         return ("launchd", "cron")
-    if shutil.which("systemctl"):
+    if primary == "systemd":
         return ("systemd", "cron")
     return ("cron", "systemd")
 
@@ -167,14 +167,14 @@ def _single_backend_status(resolved: str) -> dict[str, Any]:
                 interval = data.get("StartInterval")
             except (OSError, ValueError):
                 pass
-            if shutil.which("launchctl"):
-                proc = subprocess.run(
-                    ["launchctl", "print", f"gui/{os.getuid()}/{LAUNCHD_LABEL}"],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                )
-                loaded = proc.returncode == 0
+        if shutil.which("launchctl"):
+            proc = subprocess.run(
+                ["launchctl", "print", f"gui/{os.getuid()}/{LAUNCHD_LABEL}"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            loaded = proc.returncode == 0
         return {
             "backend": "launchd",
             "installed": installed,
@@ -189,7 +189,7 @@ def _single_backend_status(resolved: str) -> dict[str, Any]:
         timer_p = sdir / f"{SYSTEMD_UNIT}.timer"
         installed = service_p.is_file() and timer_p.is_file()
         loaded = False
-        if installed and shutil.which("systemctl"):
+        if shutil.which("systemctl"):
             proc = subprocess.run(
                 ["systemctl", "--user", "is-active", f"{SYSTEMD_UNIT}.timer"],
                 capture_output=True,
@@ -388,8 +388,8 @@ def _remove_single_backend(resolved: str, *, unload: bool = True) -> dict[str, A
         if CRON_BEGIN in current:
             _write_crontab(_strip_cron_block(current))
             removed = True
-            after = _single_backend_status("cron")
-            if after["installed"]:
+            verify_text = _read_crontab()
+            if CRON_BEGIN in verify_text:
                 raise RuntimeError("cron watcher block still present after removal")
     return {"backend": "cron", "removed": removed, "path": "crontab"}
 

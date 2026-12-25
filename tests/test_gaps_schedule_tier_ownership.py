@@ -706,6 +706,122 @@ class GapsTests(unittest.TestCase):
         self.assertEqual(len([s for s in t3.send_log if s["threadId"] == sm_tid and s["message"].startswith("v1")]), 0)
         self.assertEqual(len([s for s in t3.send_log if s["threadId"] == sm_tid and s["message"].startswith("v2")]), 1)
 
+    def test_recheck_blockers_live_service_stop_ask_watch_replay_and_switch_retry_effort(self):
+        # 1a. launchd still loaded after file deletion -> remove_schedule raises
+        plist = self.tmp / "Library/LaunchAgents" / f"{scheduler.LAUNCHD_LABEL}.plist"
+        plist.parent.mkdir(parents=True, exist_ok=True)
+        plist.write_text("<plist/>", encoding="utf-8")
+
+        def launchctl_still_loaded(cmd, **kwargs):
+            if cmd[:2] == ["launchctl", "print"]:
+                return subprocess.CompletedProcess(cmd, 0, "state = running", "")
+            return subprocess.CompletedProcess(cmd, 1, "", "bootout failed")
+
+        with mock.patch("t3_orchestrator.scheduler.shutil.which", return_value="/bin/launchctl"), mock.patch(
+            "t3_orchestrator.scheduler.subprocess.run", side_effect=launchctl_still_loaded
+        ):
+            with self.assertRaises(RuntimeError):
+                scheduler.remove_schedule(backend="launchd")
+
+        # 1b. cron verification read failure raises RuntimeError
+        calls = {"n": 0}
+
+        def cron_fail_verify(cmd, **kwargs):
+            if cmd[:2] == ["crontab", "-l"]:
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    return subprocess.CompletedProcess(cmd, 0, f"{scheduler.CRON_BEGIN}\n* * * * * true\n{scheduler.CRON_END}\n", "")
+                return subprocess.CompletedProcess(cmd, 1, "", "crontab: read error")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with mock.patch("t3_orchestrator.scheduler.shutil.which", return_value="/usr/bin/crontab"), mock.patch(
+            "t3_orchestrator.scheduler.subprocess.run", side_effect=cron_fail_verify
+        ):
+            with self.assertRaises(RuntimeError):
+                scheduler.remove_schedule(backend="cron")
+
+        # 2. watch_cycle replay after crash before parent wake & before hub wake preserves state='question'
+        from t3_orchestrator.watcher import WatchOptions, route_answer, watch_cycle
+
+        t3 = FakeT3Client()
+        proj = t3.ensure_project(str(self.tmp), title="demo")
+        hub_tid = t3.launch_thread({"projectId": proj["projectId"], "title": "hub"})["threadId"]
+        sm_tid = t3.launch_thread({"projectId": proj["projectId"], "title": "backend"})["threadId"]
+        cm_tid = t3.launch_thread({"projectId": proj["projectId"], "title": "crew-q"})["threadId"]
+        roles = {"hub": hub_tid, "backend": sm_tid}
+        ledger = TaskLedger(self.tmp / "state/mate-audit")
+        contract = {
+            "goal": "Ask question cleanly",
+            "done_when": [{"kind": "command", "value": "true"}],
+            "allowed_scope": ["src/"],
+            "effects": "local",
+            "delivery": "report",
+            "retry_limit": 2,
+        }
+        ledger.create_task(task_id="q-crash", owner_role="crew-q", parent_role="backend", level="crew-mate", contract=contract)
+        ledger.bind_thread("q-crash", thread_id=cm_tid)
+        t3.simulate_question(cm_tid, "req-99", "Pick a codename")
+
+        # Simulate crash right after first ASK envelope was saved (before parent wake and before hub hop/wake)
+        ledger.record_envelope(
+            build_envelope(
+                sender="crew-q",
+                target="backend",
+                sender_level=2,
+                target_level=1,
+                kind="ASK",
+                task_id="q-crash",
+                body="Pick a codename\nRequest-ID: req-99",
+                revision="req-99",
+            )
+        )
+        res = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=False, deliver_wakes=False))
+        self.assertEqual(ledger.get_task("q-crash")["state"], "question")
+        self.assertEqual(ledger.get_task("q-crash")["ask_path"], [["crew-q", "backend"], ["backend", "hub"]])
+        pending = [w for w in ledger.pending_wakes() if w.get("task_id") == "q-crash"]
+        self.assertEqual(sorted(w["target_role"] for w in pending), ["backend", "hub"])
+        # Answering works because state stayed 'question'
+        ans = route_answer(ledger, t3, task_id="q-crash", answer="aurora", request_id="req-99", role_threads=roles)
+        self.assertEqual(ans["task_id"], "q-crash")
+
+        # 3. Plan-switch retry after transport failure preserves required high effort
+        t3_sw = FakeT3Client()
+        t3_sw.providers = [
+            {
+                "providerInstanceId": "claudeAgent",
+                "driverKind": "claudeAgent",
+                "models": [{"id": "claude-opus-5-6", "options": [{"id": "effort", "values": ["medium", "high"]}]}],
+                "constraints": [],
+            },
+            {
+                "providerInstanceId": "codex",
+                "driverKind": "codex",
+                "models": [{"id": "gpt-6.2-sol-high", "options": [{"id": "reasoningEffort", "values": ["medium", "high"]}]}],
+                "constraints": [],
+            },
+        ]
+        proj2 = t3_sw.ensure_project(str(self.tmp), title="demo2")
+        wt_tid = t3_sw.launch_thread({
+            "projectId": proj2["projectId"],
+            "title": "crew-sw",
+            "modelSelection": {"instanceId": "claudeAgent", "model": "claude-opus-5-6", "options": [{"id": "effort", "value": "high"}]},
+        })["threadId"]
+        t3_sw.simulate_run_result(wt_tid, "failed", error="429 quota exceeded")
+        ledger.create_task(task_id="sw-retry", owner_role="crew-sw", parent_role="hub", level="crew-mate", contract=contract)
+        ledger.bind_thread("sw-retry", thread_id=wt_tid, provider_instance="claudeAgent", model="claude-opus-5-6")
+        # Reserve pending switch_plan attempt (simulating prior configure transport error)
+        ledger.reserve_attempt("sw-retry", "switch_plan", provider_instance="codex", model="gpt-6.2-sol-high", thread_id=wt_tid)
+        r_sw = recovery.recover_task(
+            ledger,
+            t3_sw,
+            "sw-retry",
+            opts=recovery.RecoveryOptions(auto_plan_switch=True),
+            apply=True,
+        )
+        self.assertEqual(r_sw["action"], "switched_plan")
+        self.assertEqual(r_sw["model_selection"].get("options"), [{"id": "reasoningEffort", "value": "high"}])
+
+
 
 
 

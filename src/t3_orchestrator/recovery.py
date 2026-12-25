@@ -917,9 +917,33 @@ def recover_task(
         except T3UnreachableError as exc:
             return {"task_id": task_id, "action": "unknown", "reason": str(exc)}
         if pending_attempt is not None and pending_attempt.get("provider_instance") and pending_attempt.get("model"):
-            next_sel = {
-                "instanceId": pending_attempt["provider_instance"],
-                "model": pending_attempt["model"],
+            p_inst = pending_attempt["provider_instance"]
+            p_model = pending_attempt["model"]
+            cur_model = (current_selection or {}).get("model")
+            req_tier = infer_model_tier(cur_model)
+            req_rank = TIER_RANK.get(req_tier, 1)
+            want_effort = "high" if req_rank >= TIER_RANK["hard"] else "medium"
+            for opt in (current_selection or {}).get("options") or []:
+                val = str((opt or {}).get("value") or "").strip().lower()
+                if EFFORT_RANK.get(val, -1) > EFFORT_RANK.get(want_effort, 1):
+                    want_effort = val
+            rebuilt = None
+            for prov in caps.get("providers") or []:
+                if prov.get("providerInstanceId") != p_inst:
+                    continue
+                for m in prov.get("models") or []:
+                    if isinstance(m, dict) and m.get("id") == p_model:
+                        rebuilt = _build_selection(
+                            p_inst,
+                            m,
+                            preferred_effort=want_effort,
+                            require_min_effort=(EFFORT_RANK.get(want_effort, 1) >= EFFORT_RANK["high"]),
+                        )
+                        break
+                break
+            next_sel = rebuilt if rebuilt is not None else {
+                "instanceId": p_inst,
+                "model": p_model,
             }
         else:
             next_sel = plan_selector(current_selection, caps.get("providers") or [])
