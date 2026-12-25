@@ -19,7 +19,7 @@ import sys
 import tempfile
 import time
 
-from t3_orchestrator import routine_host
+from t3_orchestrator import ownership, routine_host
 from t3_orchestrator.config import (
     JS_DIR,
     config_dir,
@@ -727,6 +727,9 @@ def run_cycle(t3, ids, enabled, plans_for, state, save, now, apply, still_enable
     counts = Counter(current_lane(snapshots[name]) for name in snapshots if name != "hub")
     for name in ids:
         if name not in enabled or name not in snapshots:
+            continue
+        if ownership.thread_switch_owner(ids[name], role=name) == "first-mate":
+            print(f"{name}: owned by first-mate")
             continue
         try:
             snapshot = snapshots[name]

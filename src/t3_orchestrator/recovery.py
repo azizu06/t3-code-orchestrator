@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import re
 import time
 from typing import Any, Callable, Optional
 
+from t3_orchestrator import ownership, route as agent_route
+from t3_orchestrator.config import config_dir
 from t3_orchestrator.contracts import TaskContract, validate_contract
 from t3_orchestrator.ledger import TaskLedger
 from t3_orchestrator.protocol import build_envelope
@@ -58,38 +61,233 @@ def sanitize_alert_text(text: str, *, max_len: int = 240) -> str:
     return cleaned
 
 
+TIER_RANK = {"easy": 0, "medium": 1, "hard": 2, "top": 3}
+TOP_MODEL_TOKENS = ("fable", "gpt-6.3", "astra")
+HARD_MODEL_TOKENS = ("opus", "gemini-4-neon", "swe-2-1-high", "grok-4.7")
+EASY_MODEL_TOKENS = ("haiku", "mini", "flash", "lite", "gpt-6-luna")
+ROUTE_TO_T3_HINT = {
+    "claude": ("claudeagent", "claude"),
+    "codex": ("codex",),
+    "devin": ("devin",),
+    "agy": ("antigravity", "agy", "gemini"),
+    "grok": ("grok",),
+}
+
+
+def infer_model_tier(model_id: str | None, *, rules_table: dict[str, Any] | None = None) -> str:
+    """Infer strength tier ('easy', 'medium', 'hard', 'top') for a model ID."""
+    mid = (model_id or "").strip().lower()
+    if not mid:
+        return "medium"
+    if isinstance(rules_table, dict):
+        for tier in ("top", "hard", "medium", "easy"):
+            entries = rules_table.get(tier) or {}
+            for profile in entries.values():
+                pm = str((profile or {}).get("model") or "").strip().lower()
+                if pm and (mid == pm or pm in mid or mid in pm):
+                    return tier
+    if any(tok in mid for tok in TOP_MODEL_TOKENS):
+        return "top"
+    if any(tok in mid for tok in HARD_MODEL_TOKENS) or mid.endswith("-high"):
+        return "hard"
+    if any(tok in mid for tok in EASY_MODEL_TOKENS) or mid.endswith("-low"):
+        return "easy"
+    return "medium"
+
+
+def _build_selection(instance_id: str, model: dict[str, Any], *, preferred_effort: str = "medium") -> dict[str, Any]:
+    options = []
+    for opt in model.get("options") or []:
+        values = opt.get("values") or opt.get("options") or []
+        ids = [v["id"] if isinstance(v, dict) else v for v in values]
+        if preferred_effort in ids:
+            options.append({"id": opt["id"], "value": preferred_effort})
+            break
+        if "medium" in ids:
+            options.append({"id": opt["id"], "value": "medium"})
+            break
+    selection: dict[str, Any] = {"instanceId": instance_id, "model": model["id"]}
+    if options:
+        selection["options"] = options
+    return selection
+
+
+def _match_t3_provider(route_provider: str, providers: list[dict[str, Any]]) -> dict[str, Any] | None:
+    hints = ROUTE_TO_T3_HINT.get(route_provider.lower(), (route_provider.lower(),))
+    for prov in providers:
+        if prov.get("constraints"):
+            continue
+        ident = str(prov.get("providerInstanceId") or "").lower()
+        driver = str(prov.get("driverKind") or "").lower()
+        if any(h in ident or h in driver for h in hints):
+            return prov
+    return None
+
+
+def _pick_model_from_provider(
+    prov: dict[str, Any],
+    *,
+    preferred_model: str | None = None,
+    required_rank: int = 1,
+    rules_table: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    models = [m for m in (prov.get("models") or []) if isinstance(m, dict) and m.get("id")]
+    if not models:
+        return None
+    if preferred_model:
+        pm = preferred_model.strip().lower()
+        for m in models:
+            mid = str(m["id"]).lower()
+            if (mid == pm or pm in mid) and TIER_RANK[infer_model_tier(m["id"], rules_table=rules_table)] >= required_rank:
+                return m
+    for m in models:
+        if TIER_RANK[infer_model_tier(m["id"], rules_table=rules_table)] >= required_rank:
+            return m
+    return None
+
+
+def _load_plan_preference() -> list[str]:
+    path = config_dir() / "first-mate.json"
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    pref = data.get("plan_preference")
+    if isinstance(pref, list):
+        return [str(x).strip() for x in pref if isinstance(x, str) and x.strip()]
+    return []
+
+
 def default_plan_selector(
     current_selection: dict[str, Any] | None,
     providers: list[dict[str, Any]],
+    *,
+    quota: dict[str, Any] | None = None,
+    route_cfg: dict[str, Any] | None = None,
+    preference_order: list[str] | None = None,
+    min_tier: str | None = None,
 ) -> dict[str, Any] | None:
-    """Pick the next usable provider/model from T3's live catalog that differs from current."""
+    """Pick the next eligible provider/model using agent-route quota ranking or user preference without silently downgrading tier."""
     cur_instance = (current_selection or {}).get("instanceId")
     cur_model = (current_selection or {}).get("model")
+
+    cfg = route_cfg
+    rules_table: dict[str, Any] | None = None
+    if cfg is None:
+        try:
+            cfg = agent_route.load()
+        except (OSError, ValueError):
+            cfg = None
+    if cfg is not None and cfg.get("providers"):
+        try:
+            rules_table = agent_route.dispatch_table(cfg)
+        except (OSError, ValueError):
+            rules_table = None
+
+    required_tier = min_tier or infer_model_tier(cur_model, rules_table=rules_table)
+    required_rank = TIER_RANK.get(required_tier, 1)
+
+    # 1. Quota-aware ranking via agent-route when quota-axi + dispatch-rules.json are available
+    quota_data = quota
+    if quota_data is None and cfg is not None and rules_table is not None:
+        try:
+            quota_data = agent_route.read_quota()
+        except ValueError:
+            quota_data = None
+
+    if quota_data is not None and cfg is not None and rules_table is not None:
+        try:
+            _, ranked, _ = agent_route.pick(
+                kind="engineering",
+                difficulty=required_tier,
+                cfg=cfg,
+                quota=quota_data,
+            )
+        except ValueError:
+            ranked = []
+        for r_prov, r_model, _pct, _prio, r_effort in ranked:
+            prov = _match_t3_provider(r_prov, providers)
+            if prov is None:
+                continue
+            inst = prov.get("providerInstanceId")
+            if not inst or inst == cur_instance:
+                continue
+            # Match the exact model selected by dispatch-rules.json for this tier
+            models = [m for m in (prov.get("models") or []) if isinstance(m, dict) and m.get("id")]
+            pm = (r_model or "").strip().lower()
+            chosen = next((m for m in models if str(m["id"]).lower() == pm or (pm and pm in str(m["id"]).lower())), None)
+            if chosen is None:
+                chosen = _pick_model_from_provider(
+                    prov,
+                    preferred_model=r_model,
+                    required_rank=required_rank,
+                    rules_table=rules_table,
+                )
+            if chosen is not None:
+                return _build_selection(inst, chosen, preferred_effort=r_effort or "medium")
+        # Fresh quota data existed and no other provider met floors + strength tier: do not fall back to a spent/weak plan
+        return None
+
+    # 2. User-configured preference order (first-mate.json `plan_preference`), still enforcing tier >= required_tier
+    prefs = preference_order if preference_order is not None else _load_plan_preference()
+    if prefs:
+        by_inst = {
+            p.get("providerInstanceId"): p
+            for p in providers
+            if not p.get("constraints") and p.get("providerInstanceId")
+        }
+        for entry in prefs:
+            if ":" in entry:
+                want_inst, want_model = (s.strip() for s in entry.split(":", 1))
+            else:
+                want_inst, want_model = entry.strip(), None
+            if not want_inst or want_inst == cur_instance:
+                continue
+            prov = by_inst.get(want_inst)
+            if prov is None:
+                continue
+            chosen = _pick_model_from_provider(
+                prov,
+                preferred_model=want_model,
+                required_rank=required_rank,
+                rules_table=rules_table,
+            )
+            if chosen is not None:
+                return _build_selection(want_inst, chosen)
+        return None
+
+    # 3. Live catalog order fallback, never silently dropping to a weaker tier
     for prov in providers:
         if prov.get("constraints"):
             continue
         inst = prov.get("providerInstanceId")
         if not inst or inst == cur_instance:
             continue
-        models = prov.get("models") or []
-        if not models:
-            continue
-        model = models[0]
-        model_id = model.get("id")
-        if not model_id or (inst == cur_instance and model_id == cur_model):
-            continue
-        options = []
-        for opt in model.get("options") or []:
-            values = opt.get("values") or opt.get("options") or []
-            ids = [v["id"] if isinstance(v, dict) else v for v in values]
-            if "medium" in ids:
-                options.append({"id": opt["id"], "value": "medium"})
-                break
-        selection: dict[str, Any] = {"instanceId": inst, "model": model_id}
-        if options:
-            selection["options"] = options
-        return selection
+        chosen = _pick_model_from_provider(
+            prov,
+            required_rank=required_rank,
+            rules_table=rules_table,
+        )
+        if chosen is not None:
+            return _build_selection(inst, chosen)
     return None
+
+
+def task_has_open_children(ledger: TaskLedger, task: dict[str, Any]) -> bool:
+    """Return True if task is waiting on any non-terminal child task."""
+    tid = task["task_id"]
+    owner = task["owner_role"]
+    is_second_mate = task.get("level") == "second-mate"
+    for other in ledger.list_tasks(include_terminal=False):
+        if other["task_id"] == tid:
+            continue
+        if other.get("parent_task_id") == tid:
+            return True
+        if is_second_mate and other.get("parent_role") == owner:
+            return True
+    return False
 
 
 def classify_worker_state(
@@ -99,6 +297,7 @@ def classify_worker_state(
     pending: dict[str, Any],
     now: float,
     stuck_after_secs: float = 1800.0,
+    has_open_children: bool = False,
 ) -> tuple[str, str]:
     """Classify a worker thread's live state into a recovery category and detail string."""
     thread = snapshot.get("thread") or {}
@@ -142,6 +341,8 @@ def classify_worker_state(
         return "task_failure", error_text or f"worker run {status}"
 
     if status in ("completed", "idle") and task["state"] in ("assigned", "active"):
+        if has_open_children:
+            return "healthy", ""
         if thread.get("latestRunId"):
             return "finished_unreported", f"run {thread.get('latestRunId')} ended without DONE report"
 
@@ -577,6 +778,7 @@ def recover_task(
         pending=pending,
         now=stamp,
         stuck_after_secs=opts.stuck_after_secs,
+        has_open_children=task_has_open_children(ledger, task),
     )
     if error_class == "healthy":
         return {"task_id": task_id, "action": "healthy", "error_class": "healthy"}
@@ -637,6 +839,14 @@ def recover_task(
                 "error_class": error_class,
                 "detail": sanitize_alert_text(detail),
             }
+        owner = ownership.thread_switch_owner(thread_id)
+        if owner == "plan-failover":
+            return {
+                "task_id": task_id,
+                "action": "skipped_owned_by_plan_failover",
+                "thread_id": thread_id,
+                "reason": "thread plan switching is owned by plan-failover",
+            }
         try:
             caps = client.capabilities()
         except T3UnreachableError as exc:
@@ -652,101 +862,109 @@ def recover_task(
             return _escalate_blocked(
                 ledger,
                 task,
-                reason=f"quota exhausted ({detail}) and no other eligible plan is available",
-                recommendation="Wait for quota reset or enable another provider plan, then continue the thread.",
+                reason=f"quota exhausted ({detail}) and no other eligible plan at the required strength tier is available",
+                recommendation="Wait for quota reset or enable another matching-tier provider plan, then continue the thread.",
                 now=stamp,
             )
-        attempt = pending_attempt or ledger.reserve_attempt(
-            task_id,
-            "switch_plan",
-            provider_instance=next_sel["instanceId"],
-            model=next_sel["model"],
-            thread_id=thread_id,
-            now=stamp,
-        )
-        try:
-            client.configure_thread(thread_id, next_sel)
-        except T3UnreachableError as exc:
-            return {"task_id": task_id, "action": "unknown", "reason": str(exc)}
-        except T3RefusedError:
-            if not opts.auto_replace:
-                ledger.finish_attempt(
-                    task_id,
-                    attempt["attempt_no"],
-                    "failed",
-                    error_class="configure_refused",
-                    error_detail="T3 refused model switch and auto_replace is off",
-                    now=stamp,
-                )
-                return _escalate_blocked(
+        with ownership.thread_switch_lock(thread_id) as locked:
+            if not locked:
+                return {
+                    "task_id": task_id,
+                    "action": "skipped_switch_locked",
+                    "thread_id": thread_id,
+                    "reason": "another plan-switch controller holds the per-thread lock",
+                }
+            attempt = pending_attempt or ledger.reserve_attempt(
+                task_id,
+                "switch_plan",
+                provider_instance=next_sel["instanceId"],
+                model=next_sel["model"],
+                thread_id=thread_id,
+                now=stamp,
+            )
+            try:
+                client.configure_thread(thread_id, next_sel)
+            except T3UnreachableError as exc:
+                return {"task_id": task_id, "action": "unknown", "reason": str(exc)}
+            except T3RefusedError:
+                if not opts.auto_replace:
+                    ledger.finish_attempt(
+                        task_id,
+                        attempt["attempt_no"],
+                        "failed",
+                        error_class="configure_refused",
+                        error_detail="T3 refused model switch and auto_replace is off",
+                        now=stamp,
+                    )
+                    return _escalate_blocked(
+                        ledger,
+                        task,
+                        reason="T3 refused in-place plan switch and automatic replacement is disabled",
+                        recommendation="Enable auto_replace or launch a replacement worker in the same workspace.",
+                        now=stamp,
+                    )
+                return _replace_worker(
                     ledger,
+                    client,
                     task,
-                    reason="T3 refused in-place plan switch and automatic replacement is disabled",
-                    recommendation="Enable auto_replace or launch a replacement worker in the same workspace.",
+                    attempt=attempt,
+                    selection=next_sel,
+                    error_class=error_class,
+                    detail=detail,
                     now=stamp,
+                    wait_ms=opts.stop_wait_ms,
                 )
-            return _replace_worker(
-                ledger,
-                client,
-                task,
-                attempt=attempt,
-                selection=next_sel,
-                error_class=error_class,
-                detail=detail,
-                now=stamp,
-                wait_ms=opts.stop_wait_ms,
-            )
 
-        msg = (
-            f"Switched to {next_sel['instanceId']}/{next_sel['model']} after quota error on {task_id}.\n"
-            f"Attempt-ID: {attempt['request_id']}\n"
-            f"Continue from your existing work and report DONE with an Evidence: line."
-        )
-        try:
-            sent = client.send_message(
-                thread_id, msg, client_request_id=attempt["request_id"], mode="auto"
+            msg = (
+                f"Switched to {next_sel['instanceId']}/{next_sel['model']} after quota error on {task_id}.\n"
+                f"Attempt-ID: {attempt['request_id']}\n"
+                f"Continue from your existing work and report DONE with an Evidence: line."
             )
-        except T3DeliveryUnconfirmedError as exc:
+            try:
+                sent = client.send_message(
+                    thread_id, msg, client_request_id=attempt["request_id"], mode="auto"
+                )
+            except T3DeliveryUnconfirmedError as exc:
+                return {
+                    "task_id": task_id,
+                    "action": "delivery_unconfirmed",
+                    "attempt_no": attempt["attempt_no"],
+                    "request_id": attempt["request_id"],
+                    "reason": str(exc),
+                }
+            except T3UnreachableError as exc:
+                return {"task_id": task_id, "action": "unknown", "reason": str(exc)}
+
+            ledger.bind_thread(
+                task_id,
+                thread_id=thread_id,
+                run_id=sent.get("runId"),
+                provider_instance=next_sel["instanceId"],
+                model=next_sel["model"],
+                now=stamp,
+            )
+            ledger.finish_attempt(
+                task_id,
+                attempt["attempt_no"],
+                "started",
+                run_id=sent.get("runId"),
+                thread_id=thread_id,
+                provider_instance=next_sel["instanceId"],
+                model=next_sel["model"],
+                error_class=error_class,
+                error_detail=detail,
+                now=stamp,
+            )
+            ledger.set_state(task_id, "active", error_class=error_class, error_detail=detail, now=stamp)
             return {
                 "task_id": task_id,
-                "action": "delivery_unconfirmed",
+                "action": "switched_plan",
+                "thread_id": thread_id,
+                "run_id": sent.get("runId"),
                 "attempt_no": attempt["attempt_no"],
                 "request_id": attempt["request_id"],
-                "reason": str(exc),
+                "model_selection": next_sel,
             }
-        except T3UnreachableError as exc:
-            return {"task_id": task_id, "action": "unknown", "reason": str(exc)}
-
-        ledger.bind_thread(
-            task_id,
-            thread_id=thread_id,
-            run_id=sent.get("runId"),
-            provider_instance=next_sel["instanceId"],
-            model=next_sel["model"],
-            now=stamp,
-        )
-        ledger.finish_attempt(
-            task_id,
-            attempt["attempt_no"],
-            "started",
-            run_id=sent.get("runId"),
-            thread_id=thread_id,
-            provider_instance=next_sel["instanceId"],
-            model=next_sel["model"],
-            error_class=error_class,
-            error_detail=detail,
-            now=stamp,
-        )
-        ledger.set_state(task_id, "active", error_class=error_class, error_detail=detail, now=stamp)
-        return {
-            "task_id": task_id,
-            "action": "switched_plan",
-            "thread_id": thread_id,
-            "run_id": sent.get("runId"),
-            "attempt_no": attempt["attempt_no"],
-            "request_id": attempt["request_id"],
-            "model_selection": next_sel,
-        }
 
     if not apply or not opts.auto_continue:
         return {

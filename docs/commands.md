@@ -6,18 +6,19 @@
 
 | Subcommand | Purpose |
 | --- | --- |
-| `first-mate init` | Check requirements, preview opt-ins (dry run by default), install role files (`roles/*.md`), initialize `handoffs.sqlite` (`0600`), and optionally create or adopt Hub and Second Mate threads. Supports `--apply`, `--undo`, `--interactive`, `--runtime-mode`, and `--json`. |
-| `first-mate doctor` | Verify Python, Node, T3 CLI, config validity, role files, ledger `0600` permissions, live T3 `/mcp` capability gate, thread bindings, and optional hook registration. |
-| `first-mate start --role <role>` | Rebuild session state for a fresh or restarted First Mate (`hub`) or Second Mate from disk and live T3 state (open tasks, unread reports with exact `--revision`, open questions with text, unresolved incidents, queued wakes). |
-| `first-mate status` | One-screen summary of T3 reachability, automation state, tasks waiting on a person, in-flight work, and failed/blocked tasks. |
+| `first-mate init` | Check requirements, preview opt-ins (dry run by default), install role files (`roles/*.md`), initialize `handoffs.sqlite` (`0600`), and optionally create or adopt Hub and Second Mate threads. Supports `--apply`, `--undo` (also removes any managed watcher schedule), `--install-schedule`, `--interactive`, `--runtime-mode`, and `--json`. |
+| `first-mate doctor` | Verify Python, Node, T3 CLI, config validity, role files, ledger `0600` permissions, watcher schedule status, single-owner switch arbitration, live T3 `/mcp` capability gate, thread bindings, and optional hook registration. |
+| `first-mate start --role <role>` | Rebuild session state for a fresh or restarted First Mate (`hub`) or Second Mate from disk and live T3 state (project root, bound roles, open tasks, unread reports with exact `--revision`, open questions with text, unresolved incidents, queued wakes). |
+| `first-mate status` | One-screen summary of T3 reachability, actual automation opt-in state (`OFF`, `ON (...)`, or `PAUSED`), repeating schedule status, tasks waiting on a person, in-flight work, and failed/blocked tasks. |
 | `first-mate task create` | Create a contracted task in `handoffs.sqlite` (validates `goal`, `done_when`, `allowed_scope`, `effects`, `delivery`, `retry_limit`, depth `<= 2`, and optional `approval_quote`). |
-| `first-mate task launch` | Assign a Second Mate task to its bound thread or launch a contracted Crew Mate thread (gated by `opt_ins.create_threads`, default `runtime_mode: approval-required`). |
+| `first-mate task launch` | Assign a Second Mate task to its bound thread or launch a contracted Crew Mate thread (auto-resolves `project_id` from `first-mate.json` when omitted; gated by `opt_ins.create_threads`, default `runtime_mode: approval-required`). |
 | `first-mate task ack\|update\|ask\|blocked\|done\|fail` | Record typed protocol envelopes on the task. `done` requires at least one non-empty `Evidence:` line. |
 | `first-mate task answer` | Route an answer back down the `ASK` path and reply to the pending T3 question request. |
 | `first-mate task verify` | Record parent verification on an exact `--revision` (`--passed`, `--failed`, or `--run-checks` for executable `command`/`file` checks). |
 | `first-mate task deliver` | Mark a `verified` task `delivered` to the person. Refuses `reported` or unverified tasks. |
 | `first-mate task list\|show` | Inspect tasks, attempts and recorded envelopes. |
 | `first-mate watch` | Run one zero-token supervision cycle (`--report-only` by default unless opted in or `--apply`). |
+| `first-mate schedule install\|status\|remove` | Preview (dry-run by default), install (`--apply`), inspect, or remove the repeating `first-mate watch` schedule on macOS (`launchd`) and Linux (`systemd` user timer or `cron`). |
 | `first-mate recover <task_id>` | Inspect or run the five-step recovery ladder for one task (honors `opt_ins` unless overridden). |
 | `first-mate wake list\|ack` | List or acknowledge queued wakes for a role. |
 | `first-mate incidents` | Inspect open and cleared watcher incidents with their trigger cause (`--open-only`, `--json`). |
@@ -64,6 +65,6 @@ sequenceDiagram
     Note over L: child state = verified
     S->>H: DONE + checked Evidence
     H->>L: task verify checkout-bug --verifier hub --revision rev --passed
-    H->>L: task deliver checkout-bug
+    H->>L: task deliver checkout-bug --summary "Checkout bug fixed and verified"
     Note over L: state = delivered
 ```
