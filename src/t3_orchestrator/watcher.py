@@ -16,6 +16,7 @@ from t3_orchestrator.recovery import (
     default_plan_selector,
     recover_task,
     sanitize_alert_text,
+    task_has_open_children,
 )
 from t3_orchestrator.t3_client import (
     T3Client,
@@ -113,6 +114,16 @@ def deliver_pending_wakes(
     for wake in ledger.pending_wakes():
         if wake.get("sent_at") is not None:
             continue
+        if wake.get("kind") in ("report_ready", "verify_report") and wake.get("task_id"):
+            t_cur = ledger.get_task(wake["task_id"])
+            if t_cur:
+                cur_rev = (t_cur.get("evidence") or {}).get("report_revision")
+                wake_rev = (wake.get("payload") or {}).get("report_revision")
+                superseded = bool(wake_rev and cur_rev and wake_rev != cur_rev)
+                if t_cur.get("state") in ("verified", "delivered") or superseded:
+                    ledger.ack_wake(wake["wake_id"], now=stamp)
+                    skipped.append(wake["wake_id"])
+                    continue
         target_thread = role_threads.get(wake["target_role"])
         if not target_thread:
             skipped.append(wake["wake_id"])
@@ -160,6 +171,28 @@ def climb_question(
     parent_level = max(0, sender_level - 1)
     safe_q = sanitize_alert_text(question, max_len=500)
     q_body = f"{safe_q}" + (f"\nRequest-ID: {request_id}" if request_id else "")
+    existing_path = list(task.get("ask_path") or [])
+    already_at_parent = task["state"] == "question" and [sender, parent] in existing_path
+    already_at_hub = task["state"] == "question" and [parent, "hub"] in existing_path
+    parent_inc_key = f"ask:{task_id}:{request_id or 'q'}"
+    hub_inc_key = f"ask-hub:{task_id}:{request_id or 'q'}"
+    with ledger._connect() as conn:
+        parent_wake_exists = (
+            conn.execute(
+                "SELECT 1 FROM wakes WHERE incident_key=? AND target_role=? LIMIT 1",
+                (parent_inc_key, parent),
+            ).fetchone()
+            is not None
+        )
+        hub_wake_exists = (
+            conn.execute(
+                "SELECT 1 FROM wakes WHERE incident_key=? AND target_role='hub' LIMIT 1",
+                (hub_inc_key,),
+            ).fetchone()
+            is not None
+        )
+
+    wakes: list[str] = []
     env_up = build_envelope(
         sender=sender,
         target=parent,
@@ -171,26 +204,31 @@ def climb_question(
         revision=request_id or f"ask-{int(stamp)}",
         strict_adjacent=(sender_level - parent_level == 1),
     )
-    ledger.record_envelope(env_up, now=stamp)
+    if not already_at_parent:
+        ledger.record_envelope(env_up, now=stamp)
 
-    wakes: list[str] = []
-    inc_key = f"ask:{task_id}:{request_id or 'q'}"
-    w_parent, _ = ledger.enqueue_wake(
-        target_role=parent,
-        incident_key=inc_key,
-        kind="worker_question",
-        payload={
-            "task_id": task_id,
-            "question": safe_q,
-            "request_id": request_id,
-            "worker_thread_id": task.get("thread_id"),
-            "ask_path": ledger.get_task(task_id)["ask_path"],
-            "message": env_up.message,
-        },
-        task_id=task_id,
-        now=stamp,
-    )
-    wakes.append(w_parent["wake_id"])
+    if not parent_wake_exists:
+        parent_actions = [f'Answer: first-mate task answer {task_id} --body "<answer>"']
+        if parent != "hub":
+            parent_actions.append(
+                f'Escalate: first-mate task ask {task_id} --escalate-to-hub --body "<question>"'
+            )
+        w_parent, _ = ledger.enqueue_wake(
+            target_role=parent,
+            incident_key=parent_inc_key,
+            kind="worker_question",
+            payload={
+                "task_id": task_id,
+                "question": safe_q,
+                "request_id": request_id,
+                "worker_thread_id": task.get("thread_id"),
+                "ask_path": ledger.get_task(task_id)["ask_path"],
+                "message": env_up.message + "\n" + "\n".join(parent_actions),
+            },
+            task_id=task_id,
+            now=stamp,
+        )
+        wakes.append(w_parent["wake_id"])
 
     if escalate_to_hub and parent != "hub":
         hub_env = build_envelope(
@@ -204,26 +242,42 @@ def climb_question(
             revision=f"hub-{request_id or int(stamp)}",
             strict_adjacent=(parent_level == 1),
         )
-        ledger.record_envelope(hub_env, now=stamp)
-        w_hub, _ = ledger.enqueue_wake(
-            target_role="hub",
-            incident_key=f"ask-hub:{task_id}:{request_id or 'q'}",
-            kind="worker_question",
-            payload={
-                "task_id": task_id,
-                "owner": parent,
-                "worker": sender,
-                "question": safe_q,
-                "request_id": request_id,
-                "worker_thread_id": task.get("thread_id"),
-                "ask_path": ledger.get_task(task_id)["ask_path"],
-                "message": hub_env.message,
-            },
-            task_id=task_id,
-            now=stamp,
-        )
-        wakes.append(w_hub["wake_id"])
+        if not already_at_hub:
+            ledger.record_envelope(hub_env, now=stamp)
+        if not hub_wake_exists:
+            w_hub, _ = ledger.enqueue_wake(
+                target_role="hub",
+                incident_key=hub_inc_key,
+                kind="worker_question",
+                payload={
+                    "task_id": task_id,
+                    "owner": parent,
+                    "worker": sender,
+                    "question": safe_q,
+                    "request_id": request_id,
+                    "worker_thread_id": task.get("thread_id"),
+                    "ask_path": ledger.get_task(task_id)["ask_path"],
+                    "message": (
+                        hub_env.message
+                        + f'\nAnswer: first-mate task answer {task_id} --body "<answer>"'
+                    ),
+                },
+                task_id=task_id,
+                now=stamp,
+            )
+            wakes.append(w_hub["wake_id"])
     return {"task_id": task_id, "wakes": wakes, "request_id": request_id}
+
+
+def _latest_ask_request_id(ledger: TaskLedger, task_id: str) -> str | None:
+    """Return the Request-ID recorded on the latest ASK envelope for task_id, if any."""
+    for env in reversed(ledger.list_envelopes(task_id)):
+        if env.get("kind") == "ASK":
+            for line in (env.get("body") or "").splitlines():
+                if line.startswith("Request-ID: "):
+                    return line.split("Request-ID: ", 1)[1].strip()
+            return None
+    return None
 
 
 def _bound_question_binding(ledger: TaskLedger, task_id: str) -> tuple[str | None, str | None]:
@@ -518,11 +572,14 @@ def watch_cycle(
             pending=pending,
             now=stamp,
             stuck_after_secs=opts.stuck_after_secs,
+            has_open_children=task_has_open_children(ledger, task),
         )
         if err_class == "healthy":
             _clear_task_incidents(ledger, tid, state=state, now=stamp)
             if state == "question":
-                ledger.set_state(tid, "active", now=stamp)
+                bound_req_id, _ = _bound_question_binding(ledger, tid)
+                if bound_req_id is not None:
+                    ledger.set_state(tid, "active", now=stamp)
             continue
 
         if err_class == "waiting_human_question":
@@ -543,7 +600,11 @@ def watch_cycle(
             )
             if should_notify:
                 if task.get("ask_path"):
-                    ledger.set_state(tid, "active", now=stamp)
+                    latest_req = _latest_ask_request_id(ledger, tid)
+                    if latest_req is None:
+                        latest_req, _ = _bound_question_binding(ledger, tid)
+                    if latest_req != req_id:
+                        ledger.set_state(tid, "active", now=stamp)
                 climb_question(
                     ledger,
                     task_id=tid,

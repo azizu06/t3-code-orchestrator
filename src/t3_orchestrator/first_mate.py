@@ -17,6 +17,7 @@ import time
 from typing import Any
 import uuid
 
+from t3_orchestrator import ownership, scheduler
 from t3_orchestrator.config import (
     JS_DIR,
     REPO_ROOT,
@@ -64,6 +65,8 @@ def _default_first_mate_config() -> dict[str, Any]:
         "version": 1,
         "project_root": None,
         "runtime_mode": DEFAULT_RUNTIME_MODE,
+        "plan_switch_owner": "auto",
+        "plan_preference": [],
         "group": {"id": None, "name": "hub"},
         "opt_ins": {
             "create_threads": False,
@@ -130,6 +133,16 @@ def load_first_mate_config(*, strict: bool = True) -> dict[str, Any]:
     if rm is not None and rm not in RUNTIME_MODES:
         if strict:
             raise ValueError(f"invalid first-mate config at {path}: invalid runtime_mode {rm!r}")
+        return _default_first_mate_config()
+    pso = raw.get("plan_switch_owner")
+    if pso is not None and pso not in ownership.VALID_OWNERS:
+        if strict:
+            raise ValueError(f"invalid first-mate config at {path}: invalid plan_switch_owner {pso!r}")
+        return _default_first_mate_config()
+    pp = raw.get("plan_preference")
+    if pp is not None and (not isinstance(pp, list) or not all(isinstance(x, str) for x in pp)):
+        if strict:
+            raise ValueError(f"invalid first-mate config at {path}: plan_preference must be a list of strings")
         return _default_first_mate_config()
     merged = _default_first_mate_config()
     merged.update(raw)
@@ -339,6 +352,9 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
     roles_dst = installed_roles_dir()
 
     if args.undo:
+        # Stop and remove any installed schedule FIRST, while the off switch (if present) still holds.
+        sched_removed = scheduler.remove_schedule()
+        cleared_failover = _clear_hierarchy_failover_roles(h_path)
         removed: list[str] = []
         for target in (cfg_path, off_switch_path()):
             if target.exists():
@@ -350,19 +366,20 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
                 if rf.exists():
                     rf.unlink()
                     removed.append(str(rf))
-        cleared_failover = _clear_hierarchy_failover_roles(h_path)
         result = {
             "ok": True,
             "action": "undo",
             "removed": removed,
             "cleared_failover_roles": cleared_failover,
+            "schedule_removed": sched_removed,
             "note": "Existing T3 threads and handoffs.sqlite were preserved.",
         }
         if args.json:
             print(json.dumps(result, indent=2))
         else:
             extra = " Cleared managed_failover_roles." if cleared_failover else ""
-            print(f"Undo complete. Removed {len(removed)} files.{extra} Existing T3 threads and ledger preserved.")
+            sched_note = f" Removed {sched_removed['backend']} watcher schedule." if sched_removed.get("removed") else ""
+            print(f"Undo complete. Removed {len(removed)} files.{extra}{sched_note} Existing T3 threads and ledger preserved.")
         return 0
 
     if args.apply and off_switch_path().exists():
@@ -503,7 +520,7 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
             t3.login(t3_bin=_find_t3_bin() or "t3")
         proj = t3.ensure_project(project_root, title=Path(project_root).name)
         project_id = proj["projectId"]
-        selection = _pick_default_selection(t3, args.model)
+        selection = _pick_default_selection(t3, args.model or existing_cfg.get("default_model"))
         existing_threads = {
             t["title"]: t["threadId"]
             for t in t3.list_threads(project_id=project_id)
@@ -569,10 +586,19 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
             },
         )
 
+    preserved_project_id = (
+        existing_cfg.get("project_id")
+        if existing_cfg.get("project_root") == project_root
+        else None
+    )
     new_cfg = {
         "version": 1,
         "project_root": project_root,
+        "project_id": project_id if opt_ins.get("create_threads") else preserved_project_id,
+        "default_model": args.model or existing_cfg.get("default_model"),
         "runtime_mode": runtime_mode,
+        "plan_switch_owner": existing_cfg.get("plan_switch_owner") or "auto",
+        "plan_preference": list(existing_cfg.get("plan_preference") or []),
         "group": {"id": group_id, "name": group_name},
         "opt_ins": opt_ins,
         "watcher": existing_cfg.get("watcher")
@@ -586,6 +612,12 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
         "off_switch": str(off_switch_path()),
     }
     _write_json(cfg_path, new_cfg)
+    if getattr(args, "install_schedule", False):
+        plan["schedule"] = scheduler.install_schedule(
+            interval_secs=int(getattr(args, "schedule_interval", 60) or 60),
+            backend=getattr(args, "schedule_backend", "auto") or "auto",
+            apply=True,
+        )
     plan["ok"] = True
 
     if args.json:
@@ -690,7 +722,7 @@ def cmd_doctor(args: argparse.Namespace, client: T3Client | None = None) -> int:
     else:
         add("hierarchy", "warn", f"{h_path} not configured", "Run: first-mate init --apply --create-threads")
 
-    # 7. Off switch & optional hooks check
+    # 7. Off switch, schedule, ownership, & optional hooks check
     disabled = off_switch_path().exists()
     add(
         "off_switch",
@@ -698,6 +730,21 @@ def cmd_doctor(args: argparse.Namespace, client: T3Client | None = None) -> int:
         f"Paused by {off_switch_path()}" if disabled else "Active (no off-switch file)",
         f"Remove with: rm {off_switch_path()}" if disabled else "",
     )
+    sched = scheduler.schedule_status()
+    watcher_opted_in = bool(loaded_cfg and (loaded_cfg.get("opt_ins") or {}).get("watcher_enabled"))
+    if sched["installed"]:
+        state_lbl = "loaded" if sched["loaded"] else "installed (not loaded)"
+        add("schedule", "ok" if sched["loaded"] else "warn", f"{sched['backend']} {state_lbl} ({sched['path']})", "" if sched["loaded"] else "Run: first-mate schedule install --apply")
+    elif watcher_opted_in:
+        add("schedule", "warn", f"watcher enabled but no repeating {sched['backend']} schedule installed", "Run: first-mate schedule install --apply")
+    else:
+        add("schedule", "info", f"not installed ({sched['backend']}; run `first-mate schedule install --apply` when ready)")
+
+    if ids:
+        owners = {r: ownership.thread_switch_owner(tid, role=r) for r, tid in ids.items()}
+        summary = ", ".join(f"{r}={o}" for r, o in owners.items())
+        add("switch_ownership", "ok", summary)
+
     if loaded_cfg and (loaded_cfg.get("opt_ins") or {}).get("hooks_enabled"):
         h_ok, h_detail, h_fix = _hook_registration_status()
         add("hooks", "ok" if h_ok else "warn", h_detail, h_fix)
@@ -707,7 +754,7 @@ def cmd_doctor(args: argparse.Namespace, client: T3Client | None = None) -> int:
     add(
         "quota_axi",
         "ok" if qa else "info",
-        qa or "not installed (plan switching falls back to T3 catalog order)",
+        qa or "not installed (plan switching uses plan_preference or tier-matched catalog order)",
         "",
     )
 
@@ -785,6 +832,8 @@ def _reconcile_live_threads(
 def cmd_start(args: argparse.Namespace, client: T3Client | None = None) -> int:
     role = args.role or "hub"
     ledger = TaskLedger(default_ledger_root())
+    cfg = load_first_mate_config()
+    ids, _, _ = _safe_load_hierarchy()
     all_open = ledger.list_tasks(include_terminal=False)
     if role == "hub":
         scoped = all_open
@@ -826,9 +875,14 @@ def cmd_start(args: argparse.Namespace, client: T3Client | None = None) -> int:
     blocked_or_failed = [t for t in scoped if t["state"] in ("blocked", "failed")]
     active_tasks = [t for t in scoped if t["state"] in ("pending", "assigned", "active", "verified")]
 
+    bound_second_mates = sorted(r for r in ids if r != "hub")
     digest = {
         "role": role,
         "role_file": str(role_file),
+        "project_root": cfg.get("project_root"),
+        "project_id": cfg.get("project_id"),
+        "bound_roles": sorted(ids.keys()),
+        "second_mates": bound_second_mates,
         "t3_state": t3_state,
         "open_tasks": scoped,
         "open_questions": open_questions,
@@ -844,6 +898,10 @@ def cmd_start(args: argparse.Namespace, client: T3Client | None = None) -> int:
 
     print(f"# First Mate Session Start ({role})")
     print(f"Role contract: {role_file}")
+    if cfg.get("project_root"):
+        print(f"Project root:  {cfg['project_root']}")
+    if ids:
+        print(f"Bound roles:   {', '.join(sorted(ids.keys()))}")
     print(f"T3 server:     {t3_state}")
     print("")
     print(f"## Open tasks ({len(scoped)})")
@@ -859,10 +917,14 @@ def cmd_start(args: argparse.Namespace, client: T3Client | None = None) -> int:
     if unread_reports:
         print(f"\n## Unread reports awaiting verification ({len(unread_reports)})")
         for t in unread_reports:
-            rev = (t.get("evidence") or {}).get("report_revision") or "<rev>"
+            ev = t.get("evidence") or {}
+            rev = ev.get("report_revision") or "<rev>"
+            summary = ev.get("report_summary") or ""
+            if summary:
+                print(f"  - {t['task_id']} (owner={t['owner_role']}): {summary}")
             print(
-                f"  - {t['task_id']}: run `first-mate task verify {t['task_id']}"
-                f" --verifier {role} --revision {rev} --passed|--failed --detail ...`"
+                f"    verify: first-mate task verify {t['task_id']}"
+                f" --verifier {role} --revision {rev} --passed|--failed --detail \"<what you checked>\""
             )
     if open_questions:
         print(f"\n## Open questions ({len(open_questions)})")
@@ -899,10 +961,27 @@ def cmd_status(args: argparse.Namespace, client: T3Client | None = None) -> int:
     failed = [t for t in tasks if t["state"] in ("failed", "blocked")]
     running = [t for t in tasks if t["state"] in ("pending", "assigned", "active", "reported")]
 
+    opt_ins = cfg.get("opt_ins") or {}
+    enabled_opt_ins = [k for k, v in opt_ins.items() if v is True]
+    off_active = off_switch_path().exists()
+    if off_active:
+        automation_mode = "paused"
+        status_flag = "PAUSED (off switch active)"
+    elif not enabled_opt_ins:
+        automation_mode = "off"
+        status_flag = "OFF (all opt-ins disabled)"
+    else:
+        automation_mode = "on"
+        status_flag = f"ON ({', '.join(enabled_opt_ins)})"
+    sched = scheduler.schedule_status()
+
     payload = {
         "t3_state": t3_state,
-        "off_switch_active": off_switch_path().exists(),
-        "opt_ins": cfg.get("opt_ins") or {},
+        "off_switch_active": off_active,
+        "automation_mode": automation_mode,
+        "enabled_opt_ins": enabled_opt_ins,
+        "schedule": sched,
+        "opt_ins": opt_ins,
         "waiting_on_person": waiting_person,
         "running": running,
         "failed_or_blocked": failed,
@@ -914,8 +993,8 @@ def cmd_status(args: argparse.Namespace, client: T3Client | None = None) -> int:
         print(json.dumps(payload, indent=2))
         return 0
 
-    status_flag = "PAUSED (off switch active)" if payload["off_switch_active"] else "ACTIVE"
-    print(f"First Mate Status | T3: {t3_state} | Automation: {status_flag} | Wakes: {len(wakes)} | Incidents: {len(incidents)}")
+    sched_label = f"{sched['backend']} ({'loaded' if sched['loaded'] else 'installed'})" if sched["installed"] else "not installed"
+    print(f"First Mate Status | T3: {t3_state} | Automation: {status_flag} | Schedule: {sched_label} | Wakes: {len(wakes)} | Incidents: {len(incidents)}")
     print("")
     print(f"Waiting on person ({len(waiting_person)}):")
     if not waiting_person:
@@ -976,7 +1055,7 @@ def _format_task_message(task: dict[str, Any], contract: Any, *, attempt_request
     lines = [
         f"[{task['parent_role']}] TASK: [id={task_id}] {contract.goal}",
         f"Attempt-ID: {attempt_request_id}",
-        f"Role contract: {role_file}",
+        f"Role contract: {role_file} (read and follow first)",
         f"Allowed scope: {', '.join(contract.allowed_scope)}",
         f"Effects: {contract.effects} | Delivery: {contract.delivery} | Retry limit: {contract.retry_limit}",
         f"Done when: {', '.join(f'{x.kind}: {x.value}' for x in contract.done_when)}",
@@ -1109,9 +1188,16 @@ def cmd_task(args: argparse.Namespace, client: T3Client | None = None) -> int:
                 "creating worker threads is disabled in first-mate.json (opt_ins.create_threads=false); "
                 "enable it with `first-mate init --apply --create-threads`"
             )
-        if not args.project_id:
-            raise ValueError("--project-id is required when launching a new Crew Mate thread")
-        selection = _pick_default_selection(t3, args.model)
+        project_id = args.project_id or cfg.get("project_id")
+        if not project_id:
+            if cfg.get("project_root"):
+                proj = t3.ensure_project(str(cfg["project_root"]), title=Path(str(cfg["project_root"])).name)
+                project_id = proj.get("projectId")
+        if not project_id:
+            raise ValueError(
+                "--project-id is required when launching a new Crew Mate thread (or set project_root via `first-mate init --apply`)"
+            )
+        selection = _pick_default_selection(t3, args.model or cfg.get("default_model"))
         runtime_mode = args.runtime_mode or cfg.get("runtime_mode") or DEFAULT_RUNTIME_MODE
         branch = args.branch or task.get("branch")
         ws: dict[str, Any]
@@ -1124,7 +1210,7 @@ def cmd_task(args: argparse.Namespace, client: T3Client | None = None) -> int:
         placeholder = _format_task_message(task, c, attempt_request_id="pending")
         attempt, payload = ledger.prepare_worker_launch(
             args.task_id,
-            project_id=args.project_id,
+            project_id=project_id,
             model_selection=selection,
             message=placeholder,
             workspace_strategy=ws,
@@ -1167,13 +1253,13 @@ def cmd_task(args: argparse.Namespace, client: T3Client | None = None) -> int:
         if task is None:
             raise LedgerError(f"unknown task {args.task_id!r}")
         kind = "FAILED" if sub == "fail" else sub.upper()
-        if sub == "ask" and args.escalate_to_hub:
+        if sub == "ask":
             res = climb_question(
                 ledger,
                 task_id=args.task_id,
                 question=args.body,
                 request_id=args.request_id,
-                escalate_to_hub=True,
+                escalate_to_hub=bool(args.escalate_to_hub),
             )
             print(json.dumps(res, indent=2))
             return 0
@@ -1194,6 +1280,39 @@ def cmd_task(args: argparse.Namespace, client: T3Client | None = None) -> int:
             strict_adjacent=(int(task["depth"]) - max(0, int(task["depth"]) - 1) == 1),
         )
         updated = ledger.record_envelope(env)
+        if sub == "done":
+            report_rev = (updated.get("evidence") or {}).get("report_revision") or env.client_request_id
+            parent_role = task["parent_role"]
+            wake_msg = (
+                f"[{task['owner_role']}] DONE: [id={args.task_id}] {body_text}\n"
+                f"Verify: first-mate task verify {args.task_id} --verifier {parent_role} "
+                f'--revision {report_rev} --passed --detail "<what you checked>"'
+            )
+            ledger.enqueue_wake(
+                target_role=parent_role,
+                incident_key=f"report-ready:{args.task_id}:{report_rev}",
+                kind="report_ready",
+                payload={
+                    "task_id": args.task_id,
+                    "owner": task["owner_role"],
+                    "report_revision": report_rev,
+                    "message": wake_msg,
+                },
+                task_id=args.task_id,
+            )
+        elif sub in ("blocked", "fail"):
+            parent_role = task["parent_role"]
+            ledger.enqueue_wake(
+                target_role=parent_role,
+                incident_key=f"blocked-report:{args.task_id}:{env.client_request_id}",
+                kind="task_blocked",
+                payload={
+                    "task_id": args.task_id,
+                    "owner": task["owner_role"],
+                    "message": env.message,
+                },
+                task_id=args.task_id,
+            )
         print(json.dumps(updated, indent=2))
         return 0
 
@@ -1333,6 +1452,49 @@ def cmd_wake(args: argparse.Namespace) -> int:
         print(json.dumps(ledger.ack_wake(args.wake_id), indent=2))
         return 0
     raise ValueError(f"unknown wake subcommand {args.wake_cmd!r}")
+
+
+def cmd_schedule(args: argparse.Namespace) -> int:
+    sub = args.schedule_cmd
+    if sub == "status":
+        st = scheduler.schedule_status(backend=args.backend)
+        if args.json:
+            print(json.dumps(st, indent=2))
+        else:
+            state = "loaded" if st["loaded"] else ("installed" if st["installed"] else "not installed")
+            print(f"Watcher schedule ({st['backend']}): {state} [{st['path']}]")
+        return 0
+    if sub == "remove":
+        res = scheduler.remove_schedule(backend=args.backend)
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            msg = "Removed" if res["removed"] else "No managed schedule found"
+            print(f"{msg} ({res['backend']}: {res['path']}).")
+        return 0
+    if sub == "install":
+        if args.apply and off_switch_path().exists():
+            raise ValueError(
+                f"off switch is active ({off_switch_path()}); remove it before installing a repeating schedule"
+            )
+        res = scheduler.install_schedule(
+            interval_secs=args.interval,
+            backend=args.backend,
+            apply=bool(args.apply),
+        )
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            if res["mode"] == "dry-run":
+                print(f"Watcher schedule preview ({res['backend']}, pass --apply to install):")
+                print(f"  Path:     {res['path']}")
+                print(f"  Command:  {res['command']}")
+                print(f"  Interval: every {res['interval_secs']}s")
+                print("  Remove:   first-mate schedule remove")
+            else:
+                print(f"Installed {res['backend']} watcher schedule at {res['path']} (every {res['interval_secs']}s, loaded={res['loaded']}).")
+        return 0
+    raise ValueError(f"unknown schedule subcommand {sub!r}")
 
 
 def cmd_incidents(args: argparse.Namespace) -> int:
@@ -1487,6 +1649,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--enable-auto-plan-switch", action=argparse.BooleanOptionalAction, default=None)
     p_init.add_argument("--enable-auto-replace", action=argparse.BooleanOptionalAction, default=None)
     p_init.add_argument("--enable-hooks", action=argparse.BooleanOptionalAction, default=None)
+    p_init.add_argument("--install-schedule", action="store_true", help="Install repeating watcher schedule (launchd/systemd/cron).")
+    p_init.add_argument("--schedule-interval", type=int, default=60)
+    p_init.add_argument("--schedule-backend", choices=scheduler.VALID_BACKENDS, default="auto")
     p_init.add_argument("--json", action="store_true")
 
     p_doc = sub.add_parser("doctor", help="Check requirements, T3 MCP gate, ledger, and fixes.")
@@ -1600,6 +1765,20 @@ def build_parser() -> argparse.ArgumentParser:
     wa = wsub.add_parser("ack")
     wa.add_argument("wake_id")
 
+    p_sched = sub.add_parser("schedule", help="Install, inspect, or remove the repeating watcher schedule (launchd/systemd/cron).")
+    ssub = p_sched.add_subparsers(dest="schedule_cmd", required=True)
+    si = ssub.add_parser("install")
+    si.add_argument("--interval", type=int, default=60)
+    si.add_argument("--backend", choices=scheduler.VALID_BACKENDS, default="auto")
+    si.add_argument("--apply", action="store_true")
+    si.add_argument("--json", action="store_true")
+    sst = ssub.add_parser("status")
+    sst.add_argument("--backend", choices=scheduler.VALID_BACKENDS, default="auto")
+    sst.add_argument("--json", action="store_true")
+    srm = ssub.add_parser("remove")
+    srm.add_argument("--backend", choices=scheduler.VALID_BACKENDS, default="auto")
+    srm.add_argument("--json", action="store_true")
+
     p_inc = sub.add_parser("incidents", help="Inspect open and cleared watcher incidents.")
     p_inc.add_argument("--open-only", action="store_true")
     p_inc.add_argument("--limit", type=int, default=50)
@@ -1632,6 +1811,8 @@ def main(argv: list[str] | None = None, *, client: T3Client | None = None) -> in
             return cmd_recover(args, client=client)
         if args.cmd == "wake":
             return cmd_wake(args)
+        if args.cmd == "schedule":
+            return cmd_schedule(args)
         if args.cmd == "incidents":
             return cmd_incidents(args)
         if args.cmd == "demo":

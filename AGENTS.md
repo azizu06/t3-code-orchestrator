@@ -23,7 +23,7 @@ Get an explicit yes for each action before running it:
 | Node 22.13+ | `node -v` | `/mcp` client, plan switching, tests |
 | T3 Code `0.1.17` | `command -v t3 \|\| test -x ~/.t3/bin/t3` | live `first-mate` commands (server identity and tool gate fail closed on mismatches) |
 | `git` | `command -v git` | clone and worktree tasks |
-| `quota-axi` (optional) | `command -v quota-axi` | `agent-route --pick`, `plan-failover`, and `t3-delegate-guard` quota checks. Supplied by the user per [docs/quota-axi.md](docs/quota-axi.md). `first-mate` plan switching uses T3's live catalog order and does not require `quota-axi`. |
+| `quota-axi` (optional) | `command -v quota-axi` | quota-aware `first-mate` plan switching, `agent-route --pick`, `plan-failover`, and `t3-delegate-guard`. Supplied by the user per [docs/quota-axi.md](docs/quota-axi.md). Without `quota-axi`, `first-mate` plan switching uses `plan_preference` in `first-mate.json` or T3's live catalog order without downgrading tiers. |
 
 Missing T3 Code or `quota-axi` is fine through step 2.
 
@@ -84,14 +84,22 @@ Verify live state before scheduling anything:
 | --- | --- | --- |
 | `first-mate doctor` | all checks `[OK]` (or `[INFO]` for optional `quota-axi`) | 0 |
 | `first-mate start --role hub` | prints `T3 server: reachable` and installed role contract path | 0 |
-| `first-mate status` | prints `T3: reachable`, automation state, and task queues | 0 |
+| `first-mate status` | prints `T3: reachable`, real automation state (`OFF`, `ON (...)`, or `PAUSED`), schedule status, and task queues | 0 |
 | `first-mate watch --report-only` | JSON with `"status": "ok"`, `"wakes": {"sent": []}`, and zero T3 mutations | 0 |
 
 Load the installed role contracts from `~/.config/t3-orchestrator/roles/` (`first-mate.md`, `second-mate.md`, `crew-mate.md`) in the corresponding T3 threads.
 
 ## 5. Schedule automation (optional, ask first)
 
-Only after your user has reviewed `first-mate watch --report-only` and said yes to scheduling:
+`first-mate watch` runs one cycle per invocation. To keep supervision running automatically, preview and install the opt-in repeating schedule only after your user has reviewed `first-mate watch --report-only` and said yes:
+
+```sh
+first-mate schedule install               # dry-run preview (macOS launchd, Linux systemd user timer or cron)
+first-mate schedule install --apply       # installs and loads the 60s repeating watcher
+first-mate schedule status
+```
+
+To remove the repeating watcher schedule at any time, run `first-mate schedule remove` (or `first-mate init --undo`, which also removes it). For multi-host setups running legacy recurring jobs, bind the host first:
 
 ```sh
 routine-host bind
@@ -102,11 +110,9 @@ Recommended intervals:
 
 | Job | Command | Interval |
 | --- | --- | --- |
-| Hierarchy watcher | `first-mate watch --apply` | every 60 seconds |
-| Legacy Hub/Mate plan failover (macOS) | `plan-failover --watch-active` | every 120 seconds (needs `enable-hub` / `enable-mates`) |
+| Hierarchy watcher | `first-mate schedule install --apply` (`first-mate watch --apply`) | every 60 seconds |
+| Legacy Hub/Mate plan failover (macOS) | `plan-failover --watch-active` | every 120 seconds (needs `enable-hub` / `enable-mates`; `plan_switch_owner` prevents overlap with `first-mate watch`) |
 | Hub digest delivery (optional) | `t3-hub-deliver --scan-inbox` | every 300 seconds |
-
-On macOS, save one plist per job under `~/Library/LaunchAgents/local.t3o.<job>.plist` with `PATH` including `$HOME/.local/bin`, Node, and Python, then load with `launchctl bootstrap gui/$(id -u) <plist>` and unload with `launchctl bootout gui/$(id -u) <plist>`.
 
 Delegation guard hooks are optional and never auto-edited by `install.sh` or `first-mate init`. See [docs/operations.md](docs/operations.md#delegation-hook).
 
@@ -116,7 +122,8 @@ Delegation guard hooks are optional and never auto-edited by `install.sh` or `fi
 | --- | --- |
 | Pause all `first-mate` mutations immediately | `touch ~/.config/t3-orchestrator/disabled` |
 | Resume after pause | `rm ~/.config/t3-orchestrator/disabled` |
-| Undo `first-mate init` (keeps T3 threads and `handoffs.sqlite`, clears `managed_failover_roles`) | `first-mate init --undo` |
+| Remove repeating watcher schedule | `first-mate schedule remove` |
+| Undo `first-mate init` (keeps T3 threads and `handoffs.sqlite`, removes managed watcher schedule, clears `managed_failover_roles`) | `first-mate init --undo` |
 | Pause legacy `plan-failover` | `touch ~/.config/t3-orchestrator/plan-failover/disabled` |
 | Pause `t3-hub-deliver` | `mkdir -p ~/.local/state/t3-orchestrator/t3-hub-deliver && touch ~/.local/state/t3-orchestrator/t3-hub-deliver/hold` |
 | Uninstall | unload any scheduled jobs, remove any hook entry you added, remove the `~/.local/bin` symlinks into this clone, and optionally remove `~/.config/t3-orchestrator` and `~/.local/state/t3-orchestrator` |
