@@ -192,6 +192,8 @@ def choose(name, snapshot, history, plans, counts, hub_lane, now, eligible=None,
 
     if blocked(snapshot, allow_active=True):
         return None, "thread held", None
+    if lane is not None and reason(lane) == "quota unavailable":
+        return None, "current plan quota unavailable", None
     if not available:
         return None, "no usable plan", reset
     if lane is None and not (failure and failed_lane):

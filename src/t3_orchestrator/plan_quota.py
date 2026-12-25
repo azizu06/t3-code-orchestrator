@@ -107,8 +107,10 @@ class Quota:
             return "signed out"
         if self.percent is None:
             return "quota unavailable"
+        unknown_window = False
         for window in self.windows:
             if window.percent is None:
+                unknown_window = True
                 continue
             if window.percent <= 0:
                 return "quota exhausted"
@@ -121,6 +123,8 @@ class Quota:
             return f"{self.percent:g}% left"
         if self.runway is not None and self.runway < 900:
             return f"{int(self.runway // 60)} min runway"
+        if unknown_window:
+            return "quota unavailable"
         return None
 
 

@@ -41,6 +41,12 @@ def quota_notice_text(lane, event, percent, reset, windows=(), details=None):
         rate_text = "unknown" if rate is None else f"{rate:.1f}".rstrip("0").rstrip(".")
         elapsed_text = "recently" if elapsed is None else f"over {max(1, round(elapsed / 60))}m"
         projected_text = "soon" if projected is None else f"in {max(1, round(projected / 60))}m"
+        window_label = details.get("windowLabel")
+        if window_label:
+            return (
+                f"[plan-failover] quota {lane} burning fast in {window_label}: "
+                f"{rate_text} points/hour {elapsed_text}; {summary}; projected exhaustion {projected_text}."
+            )
         return (
             f"[plan-failover] quota {lane} burning fast: {rate_text} points/hour {elapsed_text}; "
             f"{summary}; projected exhaustion {projected_text}."
@@ -49,35 +55,45 @@ def quota_notice_text(lane, event, percent, reset, windows=(), details=None):
     return f"[plan-failover] quota {lane} {change}: {summary}."
 
 
-def remember_sample(entry, at, percent):
+def remember_sample(entry, at, percent, windows=()):
     samples = []
     for sample in entry.get("samples") or []:
         if not isinstance(sample, dict):
             continue
         sample_at = sample.get("at") if number(sample.get("at")) is not None else None
         sample_percent = sample.get("percent") if number(sample.get("percent")) is not None else None
-        if sample_at is not None and sample_percent is not None:
-            samples.append({"at": float(sample_at), "percent": float(sample_percent)})
-    if at is not None and percent is not None:
+        sample_windows = {}
+        raw_windows = sample.get("windows")
+        if isinstance(raw_windows, dict):
+            for key, value in raw_windows.items():
+                if isinstance(key, str) and number(value) is not None:
+                    sample_windows[key] = float(value)
+        if sample_at is not None:
+            kept = {"at": float(sample_at)}
+            if sample_percent is not None:
+                kept["percent"] = float(sample_percent)
+            if sample_windows:
+                kept["windows"] = sample_windows
+            samples.append(kept)
+    window_percents = {
+        window.key: float(window.percent)
+        for window in windows
+        if window.key and number(window.percent) is not None
+    }
+    if at is not None and (percent is not None or window_percents):
         samples = [sample for sample in samples if abs(sample["at"] - at) > 0.001]
-        samples.append({"at": float(at), "percent": float(percent)})
+        current = {"at": float(at)}
+        if percent is not None:
+            current["percent"] = float(percent)
+        if window_percents:
+            current["windows"] = window_percents
+        samples.append(current)
     cutoff = (at or 0) - FAST_BURN_LOOKBACK_SECONDS
     return sorted((sample for sample in samples if sample["at"] >= cutoff), key=lambda sample: sample["at"])[-40:]
 
 
-def recent_fast_burn(samples, at, percent, reset):
-    if at is None or percent is None:
-        return None
-    previous = [
-        sample
-        for sample in samples
-        if sample["at"] <= at - FAST_BURN_MIN_WINDOW_SECONDS and sample["at"] >= at - FAST_BURN_LOOKBACK_SECONDS
-    ]
-    if not previous:
-        return None
-    baseline = previous[0]
-    elapsed = at - baseline["at"]
-    drop = baseline["percent"] - percent
+def burn_details(baseline_percent, percent, elapsed, at, reset):
+    drop = baseline_percent - percent
     if elapsed <= 0 or drop <= 0:
         return None
     rate = drop * 3600 / elapsed
@@ -92,7 +108,65 @@ def recent_fast_burn(samples, at, percent, reset):
     return None
 
 
-def update_quota_notices(t3, ids, enabled, snapshots, plans, state, save, now, apply, still_enabled, *, hub=False):
+def baseline_samples(samples, at):
+    return [
+        sample
+        for sample in samples
+        if sample["at"] <= at - FAST_BURN_MIN_WINDOW_SECONDS and sample["at"] >= at - FAST_BURN_LOOKBACK_SECONDS
+    ]
+
+
+def recent_fast_burn(samples, at, percent, reset):
+    if at is None or percent is None:
+        return None
+    previous = [
+        sample
+        for sample in baseline_samples(samples, at)
+        if number(sample.get("percent")) is not None
+    ]
+    if not previous:
+        return None
+    baseline = previous[0]
+    return burn_details(baseline["percent"], percent, at - baseline["at"], at, reset)
+
+
+def recent_window_fast_burn(samples, at, windows):
+    if at is None:
+        return None
+    previous = baseline_samples(samples, at)
+    if not previous:
+        return None
+    best = None
+    for window in windows:
+        if not window.key or number(window.percent) is None:
+            continue
+        earlier = [
+            sample
+            for sample in previous
+            if isinstance(sample.get("windows"), dict) and number(sample["windows"].get(window.key)) is not None
+        ]
+        if not earlier:
+            continue
+        baseline = earlier[0]
+        details = burn_details(
+            baseline["windows"][window.key],
+            window.percent,
+            at - baseline["at"],
+            at,
+            window.reset,
+        )
+        if details and (best is None or details["rate"] > best["rate"]):
+            best = {
+                **details,
+                "windowKey": window.key,
+                "windowLabel": window.label or window.key,
+                "windowPercent": window.percent,
+                "windowReset": window.reset,
+            }
+    return best
+
+
+def update_quota_notices(t3, ids, enabled, snapshots, plans, state, save, now, apply, still_enabled):
     watch = state.setdefault("quotaWatch", {})
     pending = state.setdefault("pendingQuotaNotices", {})
     created = False
@@ -101,12 +175,20 @@ def update_quota_notices(t3, ids, enabled, snapshots, plans, state, save, now, a
         if observed.refreshed is None:
             continue
         entry = dict(watch.get(lane) or {})
-        blocked_now = observed.reason(lane, hub) is not None
+        last_refreshed = entry.get("refreshed") if number(entry.get("refreshed")) is not None else None
+        if observed.reused or (last_refreshed is not None and observed.refreshed <= last_refreshed):
+            continue
+        observed_reason = observed.reason(lane, False)
+        if observed_reason == "quota unavailable":
+            continue
+        blocked_now = observed_reason is not None
         percent = observed.percent if number(observed.percent) is not None else None
-        reset = observed.blocked_reset(lane, hub) or observed.reset
+        reset = observed.blocked_reset(lane, False) or observed.reset
         previous_percent = entry.get("percent") if number(entry.get("percent")) is not None else None
-        samples = remember_sample(entry, observed.refreshed, percent)
-        burn = recent_fast_burn(samples, observed.refreshed, percent, reset)
+        samples = remember_sample(entry, observed.refreshed, percent, observed.windows)
+        burn = recent_window_fast_burn(samples, observed.refreshed, observed.windows)
+        if burn is None:
+            burn = recent_fast_burn(samples, observed.refreshed, percent, reset)
         event = None
         details = None
         if entry.get("blocked") is True and not blocked_now:
@@ -166,7 +248,7 @@ def update_quota_notices(t3, ids, enabled, snapshots, plans, state, save, now, a
             continue
         remaining = list(notice.get("pendingTargets") or [])
         for role in list(remaining):
-            if role not in ids or (role != "hub" and not still_enabled(role)):
+            if role not in ids or not still_enabled(role):
                 remaining.remove(role)
                 changed = True
                 continue

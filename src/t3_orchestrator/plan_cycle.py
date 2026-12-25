@@ -75,7 +75,6 @@ def run_cycle(t3, ids, enabled, plans_for, state, save, now, apply, still_enable
             now,
             apply,
             still_enabled,
-            hub=notice_role == "hub",
         ):
             errors = True
     except (KeyError, RuntimeError, ValueError, OSError, subprocess.SubprocessError):
