@@ -516,9 +516,22 @@ class FirstMateCliTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["state"], "blocked")
 
-        # 3. Hook registration parser ignores unrelated mentions and disabled hooks
+        # 3. Hook registration parser ignores unrelated mentions, echo commands, and disabled hooks
         fake_settings = self.tmp / "settings.json"
         fake_settings.write_text(json.dumps({"notes": "t3-delegate-guard mentioned in text"}), encoding="utf-8")
+        self.assertFalse(first_mate._file_registers_delegate_guard(fake_settings))
+        fake_settings.write_text(
+            json.dumps(
+                {
+                    "hooks": {
+                        "PreToolUse": [
+                            {"matcher": "*", "hooks": [{"type": "command", "command": "echo t3-delegate-guard"}]}
+                        ]
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
         self.assertFalse(first_mate._file_registers_delegate_guard(fake_settings))
         fake_settings.write_text(
             json.dumps(

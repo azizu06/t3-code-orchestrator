@@ -138,6 +138,20 @@ CREATE TABLE IF NOT EXISTS incidents (
     notified_at REAL,
     cleared_at REAL
 );
+
+CREATE TABLE IF NOT EXISTS incident_history (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    incident_key TEXT NOT NULL,
+    task_id TEXT,
+    kind TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    first_seen REAL NOT NULL,
+    last_seen REAL NOT NULL,
+    notified_at REAL,
+    cleared_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_incident_history_seen
+    ON incident_history(last_seen DESC);
 """
 
 
@@ -1015,6 +1029,27 @@ class TaskLedger:
     def clear_incident(self, incident_key: str, *, now: float | None = None) -> None:
         stamp = time.time() if now is None else now
         with self._write_tx() as conn:
+            row = conn.execute(
+                "SELECT * FROM incidents WHERE incident_key=? AND cleared_at IS NULL",
+                (incident_key,),
+            ).fetchone()
+            if row is None:
+                return
+            conn.execute(
+                """INSERT INTO incident_history (
+                    incident_key, task_id, kind, detail, first_seen, last_seen, notified_at, cleared_at
+                ) VALUES (?,?,?,?,?,?,?,?)""",
+                (
+                    row["incident_key"],
+                    row["task_id"],
+                    row["kind"],
+                    row["detail"],
+                    row["first_seen"],
+                    row["last_seen"],
+                    row["notified_at"],
+                    stamp,
+                ),
+            )
             conn.execute(
                 "UPDATE incidents SET cleared_at=? WHERE incident_key=? AND cleared_at IS NULL",
                 (stamp, incident_key),
@@ -1033,7 +1068,15 @@ class TaskLedger:
         with closing(self._connect()) as conn:
             if include_cleared:
                 rows = conn.execute(
-                    "SELECT * FROM incidents ORDER BY last_seen DESC LIMIT ?",
+                    """SELECT incident_key, task_id, kind, detail, first_seen, last_seen, notified_at, cleared_at
+                       FROM (
+                           SELECT incident_key, task_id, kind, detail, first_seen, last_seen, notified_at, cleared_at
+                           FROM incidents WHERE cleared_at IS NULL
+                           UNION ALL
+                           SELECT incident_key, task_id, kind, detail, first_seen, last_seen, notified_at, cleared_at
+                           FROM incident_history
+                       )
+                       ORDER BY last_seen DESC LIMIT ?""",
                     (int(limit),),
                 ).fetchall()
             else:

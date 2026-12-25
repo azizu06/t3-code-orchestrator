@@ -567,14 +567,72 @@ class FirstMateE2ETests(unittest.TestCase):
             self.assertIn("owner=backend", msg)
             self.assertIn("age=12m", msg)
 
-            # Clearing an incident preserves its cause in list_incidents(include_cleared=True)
+            # Clearing an incident preserves its cause even after the same key recurs later
             ledger.clear_incident("overdue-ack:t12-a", now=900.0)
+            ledger.record_incident(
+                "overdue-ack:t12-a",
+                kind="overdue_ack",
+                detail="event=overdue_ack task=t12-a owner=backend age=20m: recurrence",
+                task_id="t12-a",
+                now=1000.0,
+            )
             history = ledger.list_incidents(include_cleared=True)
-            cleared = [i for i in history if i["incident_key"] == "overdue-ack:t12-a"]
-            self.assertEqual(len(cleared), 1)
-            self.assertIsNotNone(cleared[0]["cleared_at"])
-            self.assertIn("event=overdue_ack", cleared[0]["detail"])
-            self.assertIn("owner=backend", cleared[0]["detail"])
+            matching = [i for i in history if i["incident_key"] == "overdue-ack:t12-a"]
+            self.assertEqual(len(matching), 2)
+            self.assertTrue(any(i["cleared_at"] == 900.0 for i in matching))
+            self.assertTrue(any(i["cleared_at"] is None for i in matching))
+
+            # Interrupted wake insert leaves incident unnotified so retry still emits the wake
+            orig_enqueue = ledger.enqueue_wake
+
+            def fail_once(**kwargs):
+                ledger.enqueue_wake = orig_enqueue
+                raise RuntimeError("simulated crash before wake insert")
+
+            ledger.enqueue_wake = fail_once
+            with self.assertRaises(RuntimeError):
+                watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True, ack_timeout_secs=60), now=1010.0)
+            # Retry succeeds and emits the wake!
+            w_retry = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True, ack_timeout_secs=60), now=1020.0)
+            self.assertIn("overdue-ack:t12-a", w_retry["alerts"])
+            self.assertTrue(len(w_retry["wakes"]["sent"]) >= 1)
+
+            # Two tasks on the same owner awaiting approval consolidate into ONE hub wake
+            a1_tid = t3.launch_thread({"projectId": proj_id, "title": "appr-a", "message": "go"})["threadId"]
+            a2_tid = t3.launch_thread({"projectId": proj_id, "title": "appr-b", "message": "go"})["threadId"]
+            for tid, th_id in (("t12-ap1", a1_tid), ("t12-ap2", a2_tid)):
+                ledger.create_task(
+                    task_id=tid,
+                    owner_role="backend",
+                    parent_role="hub",
+                    level="second-mate",
+                    contract=contract(),
+                    now=1100.0,
+                )
+                ledger.bind_thread(tid, thread_id=th_id, now=1100.0)
+                ledger.record_envelope(
+                    build_envelope(
+                        sender="hub", target="backend", sender_level=0, target_level=1,
+                        kind="TASK", task_id=tid, body="work",
+                    ),
+                    now=1100.0,
+                )
+                ledger.record_envelope(
+                    build_envelope(
+                        sender="backend", target="hub", sender_level=1, target_level=0,
+                        kind="ACK", task_id=tid, body="on it",
+                    ),
+                    now=1100.0,
+                )
+                t3.simulate_approval(th_id, f"ap-{tid}", f"Approve {tid}?")
+            hub_before_ap = len(t3.threads[roles["hub"]].messages)
+            w_ap = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True), now=1200.0)
+            self.assertEqual(len(w_ap["alerts"]), 2)
+            self.assertEqual(len(t3.threads[roles["hub"]].messages), hub_before_ap + 1)
+            ap_msg = t3.threads[roles["hub"]].messages[-1]["text"]
+            self.assertIn("event=human_approval", ap_msg)
+            self.assertIn("task=t12-ap1", ap_msg)
+            self.assertIn("task=t12-ap2", ap_msg)
 
 
 if __name__ == "__main__":

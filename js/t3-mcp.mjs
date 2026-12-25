@@ -591,8 +591,7 @@ async function verbThreads(flags) {
   const { session } = await verifiedSession(flags);
   const explicitLimit = flags.limit !== undefined ? Number(flags.limit) : null;
   const maxTotal = explicitLimit && Number.isFinite(explicitLimit) && explicitLimit > 0 ? explicitLimit : 500;
-  const pageSize = Math.min(50, maxTotal);
-  const baseArgs = { allProjects: true, limit: pageSize };
+  const baseArgs = { allProjects: true };
   if (typeof flags.project === 'string') {
     delete baseArgs.allProjects;
     baseArgs.projectId = flags.project;
@@ -605,7 +604,10 @@ async function verbThreads(flags) {
   let cursor = null;
   let nextCursor = null;
   for (let page = 0; page < 20; page += 1) {
-    const args = cursor ? { ...baseArgs, cursor } : { ...baseArgs };
+    const remaining = maxTotal - all.length;
+    if (remaining <= 0) break;
+    const args = { ...baseArgs, limit: Math.min(50, remaining) };
+    if (cursor) args.cursor = cursor;
     const listed = await session.call('t3_thread_list', args);
     const batch = Array.isArray(listed?.threads) ? listed.threads : [];
     all.push(...batch);

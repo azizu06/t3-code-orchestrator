@@ -242,10 +242,22 @@ def _command_runs_delegate_guard(command: str) -> bool:
         tokens = shlex.split(command)
     except ValueError:
         return False
-    if not tokens:
+    idx = 0
+    while idx < len(tokens) and "=" in tokens[idx] and not tokens[idx].startswith("/") and tokens[idx].split("=", 1)[0].isidentifier():
+        idx += 1
+    if idx < len(tokens) and tokens[idx] in ("env", "/usr/bin/env", "exec"):
+        idx += 1
+        while idx < len(tokens) and (tokens[idx].startswith("-") or ("=" in tokens[idx] and tokens[idx].split("=", 1)[0].isidentifier())):
+            idx += 1
+    if idx >= len(tokens):
         return False
-    for tok in tokens:
-        if tok == "t3-delegate-guard" or Path(tok).name == "t3-delegate-guard":
+    exe = tokens[idx]
+    exe_name = Path(exe).name
+    if exe_name == "t3-delegate-guard":
+        return True
+    if exe_name in ("sh", "bash", "zsh", "python", "python3") and idx + 1 < len(tokens):
+        nxt = tokens[idx + 1]
+        if not nxt.startswith("-") and Path(nxt).name == "t3-delegate-guard":
             return True
     return False
 

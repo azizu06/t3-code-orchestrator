@@ -464,7 +464,6 @@ def watch_cycle(
                             "detail": f"assigned for {age_str} without ACK",
                         }
                     )
-                    ledger.mark_incident_notified(inc_key, now=stamp)
                     alerts.append(inc_key)
                 continue
 
@@ -498,7 +497,6 @@ def watch_cycle(
                             "detail": "reported DONE and waiting for parent verification",
                         }
                     )
-                    ledger.mark_incident_notified(inc_key, now=stamp)
                     alerts.append(inc_key)
                 continue
             continue
@@ -573,22 +571,18 @@ def watch_cycle(
                 now=stamp,
             )
             if should_notify:
-                ledger.enqueue_wake(
-                    target_role="hub",
-                    incident_key=inc_key,
-                    kind="human_approval",
-                    payload={
+                grouped_alerts.setdefault(("hub", owner), []).append(
+                    {
+                        "incident_key": inc_key,
                         "event": "human_approval",
+                        "kind": "human_approval",
                         "task_id": tid,
                         "owner": owner,
                         "age": age_str,
                         "age_secs": int(age_secs),
                         "detail": f"awaits human permission approval in T3 Code ({safe_appr})",
-                    },
-                    task_id=tid,
-                    now=stamp,
+                    }
                 )
-                ledger.mark_incident_notified(inc_key, now=stamp)
                 alerts.append(inc_key)
             actions.append({"task_id": tid, "action": "waiting_human_approval"})
             continue
@@ -631,7 +625,6 @@ def watch_cycle(
                         "detail": safe_detail,
                     }
                 )
-                ledger.mark_incident_notified(inc_key, now=stamp)
                 alerts.append(inc_key)
             actions.append({"task_id": tid, "action": "reported_only", "error_class": err_class})
 
@@ -658,6 +651,8 @@ def watch_cycle(
                 task_id=items[0]["task_id"],
                 now=stamp,
             )
+        for it in items:
+            ledger.mark_incident_notified(it["incident_key"], now=stamp)
 
     wake_res = (
         deliver_pending_wakes(ledger, client, role_threads, now=stamp)
