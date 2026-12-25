@@ -483,6 +483,10 @@ class FirstMateE2ETests(unittest.TestCase):
             )
             self.assertEqual(l1["action"], "launch_unconfirmed")
             self.assertEqual(len(t3.launch_log), launches_before + 1)
+            # Add 30 newer activity items on the launched replacement thread to push Attempt-ID past tail window
+            rep_tid = t3.launch_log[-1]["threadId"]
+            for idx in range(30):
+                t3.threads[rep_tid].items.append({"id": f"noise-{idx}", "type": "log", "text": f"step {idx}"})
             t3.sent_requests.clear()  # Simulate fresh auth session
             l2 = recover_task(
                 ledger, t3, "t11-dup",
@@ -492,6 +496,30 @@ class FirstMateE2ETests(unittest.TestCase):
             )
             self.assertEqual(l2["action"], "reconciled_pending")
             self.assertEqual(len(t3.launch_log), launches_before + 1)  # Zero duplicate launch!
+
+            # 9. Healthy but un-ACKed worker alerts overdue-ack once and does not re-alert every cycle
+            ledger.create_task(
+                task_id="t11-noack",
+                owner_role="crew-noack",
+                parent_role="backend",
+                level="crew-mate",
+                contract=contract(),
+                now=100.0,
+            )
+            noack_launch = t3.launch_thread({"projectId": proj_id, "title": "crew-noack", "message": "go"})
+            ledger.bind_thread("t11-noack", thread_id=noack_launch["threadId"], run_id=noack_launch["runId"], now=100.0)
+            ledger.record_envelope(
+                build_envelope(
+                    sender="backend", target="crew-noack", sender_level=1, target_level=2,
+                    kind="TASK", task_id="t11-noack", body="go",
+                ),
+                now=100.0,
+            )
+            t3.simulate_run_result(noack_launch["threadId"], "running", started_at=100.0)
+            oa1 = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True, ack_timeout_secs=60), now=200.0)
+            self.assertIn("overdue-ack:t11-noack", oa1["alerts"])
+            oa2 = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True, ack_timeout_secs=60), now=260.0)
+            self.assertNotIn("overdue-ack:t11-noack", oa2["alerts"])
 
 
 if __name__ == "__main__":

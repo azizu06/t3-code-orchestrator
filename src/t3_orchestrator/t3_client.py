@@ -40,7 +40,9 @@ class T3Client(Protocol):
     def capabilities(self) -> dict[str, Any]: ...
     def list_projects(self) -> list[dict[str, Any]]: ...
     def ensure_project(self, root_path: str, title: str | None = None) -> dict[str, Any]: ...
-    def list_threads(self, project_id: str | None = None) -> list[dict[str, Any]]: ...
+    def list_threads(
+        self, project_id: str | None = None, *, client_request_id: str | None = None
+    ) -> list[dict[str, Any]]: ...
     def launch_thread(self, payload: dict[str, Any]) -> dict[str, Any]: ...
     def send_message(
         self,
@@ -159,8 +161,14 @@ class McpT3Client:
             args.extend(["--title", title])
         return self._run("project-ensure", args)
 
-    def list_threads(self, project_id: str | None = None) -> list[dict[str, Any]]:
-        args = ["--project", project_id] if project_id else []
+    def list_threads(
+        self, project_id: str | None = None, *, client_request_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        args: list[str] = []
+        if project_id:
+            args.extend(["--project", project_id])
+        if client_request_id:
+            args.extend(["--client-request-id", client_request_id])
         return list(self._run("threads", args).get("threads", []))
 
     def launch_thread(self, payload: dict[str, Any], *, bootstrap: bool = False) -> dict[str, Any]:
@@ -256,6 +264,7 @@ class FakeThread:
     branch: str | None = None
     group: dict[str, Any] | None = None
     delegated_from: dict[str, Any] | None = None
+    launch_request_id: str | None = None
     archived: bool = False
     status: str = "idle"
     active_run_id: str | None = None
@@ -382,11 +391,15 @@ class FakeT3Client:
         }
         return {"ok": True, "projectId": pid, "created": True}
 
-    def list_threads(self, project_id: str | None = None) -> list[dict[str, Any]]:
+    def list_threads(
+        self, project_id: str | None = None, *, client_request_id: str | None = None
+    ) -> list[dict[str, Any]]:
         self._require_reachable()
         out = []
         for t in self.threads.values():
             if project_id and t.project_id != project_id:
+                continue
+            if client_request_id and t.launch_request_id != client_request_id:
                 continue
             out.append(self._serialize_thread(t))
         return out
@@ -435,6 +448,7 @@ class FakeT3Client:
             worktree_path=wt_path,
             branch=branch,
             delegated_from=payload.get("delegatedFrom"),
+            launch_request_id=cid,
         )
         self.threads[tid] = thread
         run_id = None

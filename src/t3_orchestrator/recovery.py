@@ -286,17 +286,22 @@ def _items_contain_marker(read_payload: dict[str, Any], marker: str) -> bool:
 def _find_existing_replacement_thread(
     client: T3Client, task: dict[str, Any], request_id: str
 ) -> dict[str, Any] | None:
-    """Look up an already-launched replacement thread across fresh auth sessions using Attempt-ID."""
+    """Look up an already-launched replacement thread by clientRequestId, then Attempt-ID."""
+    old_thread = task.get("thread_id")
+    by_cid = client.list_threads(client_request_id=request_id)
+    for cand in by_cid:
+        cid = cand.get("threadId")
+        if cid and cid != old_thread and not cand.get("archived"):
+            return cand
     marker = f"Attempt-ID: {request_id}"
     expected_title = f"{task['owner_role']} · {task['task_id']}"
-    old_thread = task.get("thread_id")
     for cand in client.list_threads():
         cid = cand.get("threadId")
         if not cid or cid == old_thread or cand.get("archived"):
             continue
         if cand.get("title") != expected_title:
             continue
-        snap = client.read_thread(cid, view="activity", limit=20, run_limit=2)
+        snap = client.read_thread(cid, view="activity", limit=100, run_limit=2)
         if _items_contain_marker(snap, marker):
             return snap.get("thread") or cand
     return None

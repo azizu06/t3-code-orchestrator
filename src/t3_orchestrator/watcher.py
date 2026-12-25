@@ -326,10 +326,15 @@ def route_answer(
     }
 
 
-def _clear_task_incidents(ledger: TaskLedger, task_id: str, *, now: float) -> None:
+def _clear_task_incidents(
+    ledger: TaskLedger, task_id: str, *, state: str, now: float
+) -> None:
     for inc in ledger.open_incidents():
-        if inc.get("task_id") == task_id:
-            ledger.clear_incident(inc["incident_key"], now=now)
+        if inc.get("task_id") != task_id:
+            continue
+        if state == "assigned" and inc["incident_key"] == f"overdue-ack:{task_id}":
+            continue
+        ledger.clear_incident(inc["incident_key"], now=now)
 
 
 def watch_cycle(
@@ -439,7 +444,7 @@ def watch_cycle(
             stuck_after_secs=opts.stuck_after_secs,
         )
         if err_class == "healthy":
-            _clear_task_incidents(ledger, tid, now=stamp)
+            _clear_task_incidents(ledger, tid, state=state, now=stamp)
             if state == "question":
                 ledger.set_state(tid, "active", now=stamp)
             continue
