@@ -22,6 +22,7 @@
 `mate-message` builds each message and reserves it in the ledger. The thread that called it does the sending.
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#ededea', 'primaryTextColor': '#141413', 'primaryBorderColor': '#77776f', 'lineColor': '#77776f', 'actorLineColor': '#77776f', 'signalColor': '#77776f', 'signalTextColor': '#77776f', 'noteBkgColor': '#ededea', 'noteTextColor': '#141413', 'noteBorderColor': '#77776f'}}}%%
 sequenceDiagram
     participant H as Hub
     participant L as mate-message
