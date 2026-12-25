@@ -269,6 +269,17 @@ def climb_question(
     return {"task_id": task_id, "wakes": wakes, "request_id": request_id}
 
 
+def _latest_ask_request_id(ledger: TaskLedger, task_id: str) -> str | None:
+    """Return the Request-ID recorded on the latest ASK envelope for task_id, if any."""
+    for env in reversed(ledger.list_envelopes(task_id)):
+        if env.get("kind") == "ASK":
+            for line in (env.get("body") or "").splitlines():
+                if line.startswith("Request-ID: "):
+                    return line.split("Request-ID: ", 1)[1].strip()
+            return None
+    return None
+
+
 def _bound_question_binding(ledger: TaskLedger, task_id: str) -> tuple[str | None, str | None]:
     """Return (bound_request_id, bound_thread_id) from the open question wake for task_id."""
     for wake in reversed(ledger.pending_wakes()):
@@ -589,8 +600,10 @@ def watch_cycle(
             )
             if should_notify:
                 if task.get("ask_path"):
-                    bound_req_id, _ = _bound_question_binding(ledger, tid)
-                    if bound_req_id != req_id:
+                    latest_req = _latest_ask_request_id(ledger, tid)
+                    if latest_req is None:
+                        latest_req, _ = _bound_question_binding(ledger, tid)
+                    if latest_req != req_id:
                         ledger.set_state(tid, "active", now=stamp)
                 climb_question(
                     ledger,

@@ -928,11 +928,13 @@ def recover_task(
                 if EFFORT_RANK.get(val, -1) > EFFORT_RANK.get(want_effort, 1):
                     want_effort = val
             rebuilt = None
+            matched_model = False
             for prov in caps.get("providers") or []:
                 if prov.get("providerInstanceId") != p_inst:
                     continue
                 for m in prov.get("models") or []:
                     if isinstance(m, dict) and m.get("id") == p_model:
+                        matched_model = True
                         rebuilt = _build_selection(
                             p_inst,
                             m,
@@ -941,6 +943,22 @@ def recover_task(
                         )
                         break
                 break
+            if matched_model and rebuilt is None:
+                ledger.finish_attempt(
+                    task_id,
+                    pending_attempt["attempt_no"],
+                    "failed",
+                    error_class="effort_downgrade_refused",
+                    error_detail=f"{p_inst}/{p_model} cannot satisfy required effort {want_effort!r}",
+                    now=stamp,
+                )
+                return _escalate_blocked(
+                    ledger,
+                    task,
+                    reason=f"pending plan-switch target {p_inst}/{p_model} cannot meet required effort {want_effort!r}",
+                    recommendation="Choose a provider/model supporting the required effort level and continue the thread.",
+                    now=stamp,
+                )
             next_sel = rebuilt if rebuilt is not None else {
                 "instanceId": p_inst,
                 "model": p_model,

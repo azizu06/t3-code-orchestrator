@@ -762,6 +762,14 @@ class GapsTests(unittest.TestCase):
         ledger.bind_thread("q-crash", thread_id=cm_tid)
         t3.simulate_question(cm_tid, "req-99", "Pick a codename")
 
+        # Simulate an older pending wake for req-old sitting in wakes while current ASK envelope is for req-99
+        ledger.enqueue_wake(
+            target_role="hub",
+            incident_key="ask-hub:q-crash:req-old",
+            kind="worker_question",
+            payload={"request_id": "req-old", "worker_thread_id": cm_tid, "message": "old"},
+            task_id="q-crash",
+        )
         # Simulate crash right after first ASK envelope was saved (before parent wake and before hub hop/wake)
         ledger.record_envelope(
             build_envelope(
@@ -778,19 +786,19 @@ class GapsTests(unittest.TestCase):
         res = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=False, deliver_wakes=False))
         self.assertEqual(ledger.get_task("q-crash")["state"], "question")
         self.assertEqual(ledger.get_task("q-crash")["ask_path"], [["crew-q", "backend"], ["backend", "hub"]])
-        pending = [w for w in ledger.pending_wakes() if w.get("task_id") == "q-crash"]
+        pending = [w for w in ledger.pending_wakes() if w.get("task_id") == "q-crash" and w["incident_key"].endswith("req-99")]
         self.assertEqual(sorted(w["target_role"] for w in pending), ["backend", "hub"])
         # Answering works because state stayed 'question'
         ans = route_answer(ledger, t3, task_id="q-crash", answer="aurora", request_id="req-99", role_threads=roles)
         self.assertEqual(ans["task_id"], "q-crash")
 
-        # 3. Plan-switch retry after transport failure preserves required high effort
+        # 3a. Plan-switch retry after transport failure preserves required high effort
         t3_sw = FakeT3Client()
         t3_sw.providers = [
             {
                 "providerInstanceId": "claudeAgent",
                 "driverKind": "claudeAgent",
-                "models": [{"id": "claude-opus-5-6", "options": [{"id": "effort", "values": ["medium", "high"]}]}],
+                "models": [{"id": "claude-opus-5-6", "options": [{"id": "effort", "values": ["medium", "high", "xhigh"]}]}],
                 "constraints": [],
             },
             {
@@ -809,7 +817,6 @@ class GapsTests(unittest.TestCase):
         t3_sw.simulate_run_result(wt_tid, "failed", error="429 quota exceeded")
         ledger.create_task(task_id="sw-retry", owner_role="crew-sw", parent_role="hub", level="crew-mate", contract=contract)
         ledger.bind_thread("sw-retry", thread_id=wt_tid, provider_instance="claudeAgent", model="claude-opus-5-6")
-        # Reserve pending switch_plan attempt (simulating prior configure transport error)
         ledger.reserve_attempt("sw-retry", "switch_plan", provider_instance="codex", model="gpt-6.2-sol-high", thread_id=wt_tid)
         r_sw = recovery.recover_task(
             ledger,
@@ -820,6 +827,26 @@ class GapsTests(unittest.TestCase):
         )
         self.assertEqual(r_sw["action"], "switched_plan")
         self.assertEqual(r_sw["model_selection"].get("options"), [{"id": "reasoningEffort", "value": "high"}])
+
+        # 3b. When required xhigh effort cannot be satisfied by target capped at high, retry refuses instead of dropping options
+        wt_tid_x = t3_sw.launch_thread({
+            "projectId": proj2["projectId"],
+            "title": "crew-sw-xhigh",
+            "modelSelection": {"instanceId": "claudeAgent", "model": "claude-opus-5-6", "options": [{"id": "effort", "value": "xhigh"}]},
+        })["threadId"]
+        t3_sw.simulate_run_result(wt_tid_x, "failed", error="429 quota exceeded")
+        ledger.create_task(task_id="sw-retry-x", owner_role="crew-sw-x", parent_role="hub", level="crew-mate", contract=contract)
+        ledger.bind_thread("sw-retry-x", thread_id=wt_tid_x, provider_instance="claudeAgent", model="claude-opus-5-6")
+        ledger.reserve_attempt("sw-retry-x", "switch_plan", provider_instance="codex", model="gpt-6.2-sol-high", thread_id=wt_tid_x)
+        r_sw_x = recovery.recover_task(
+            ledger,
+            t3_sw,
+            "sw-retry-x",
+            opts=recovery.RecoveryOptions(auto_plan_switch=True),
+            apply=True,
+        )
+        self.assertEqual(r_sw_x["action"], "escalated_blocked")
+        self.assertEqual(ledger.get_task("sw-retry-x")["state"], "blocked")
 
 
 
