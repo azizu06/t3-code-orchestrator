@@ -44,7 +44,7 @@ def _launchd_service_state(label: str) -> tuple[bool, bool]:
     if proc.returncode != 0:
         return False, False
     path = re.search(r"(?m)^\s*path = (.+)$", proc.stdout)
-    ours = bool(path) and Path(path[1].strip()).resolve().is_relative_to(Path.home().resolve())
+    ours = bool(path) and Path(path[1].strip()).resolve() == _launchd_plist_path().resolve()
     return ours, not ours
 
 

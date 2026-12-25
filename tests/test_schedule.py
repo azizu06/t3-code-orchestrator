@@ -143,7 +143,8 @@ class ScheduleTests(FirstMateCase):
                 scheduler.remove_schedule(backend="cron")
 
     def test_launchd_service_of_another_or_unknown_home_is_never_changed(self):
-        for detail in ("path = /other-home/Library/LaunchAgents/x.plist", "state = running"):
+        nested = self.tmp / "sandbox/Library/LaunchAgents" / f"{scheduler.launchd_label()}.plist"
+        for detail in ("path = /other-home/Library/LaunchAgents/x.plist", f"path = {nested}", "state = running"):
             calls: list[str] = []
 
             def fake_launchctl(cmd, **kwargs):
