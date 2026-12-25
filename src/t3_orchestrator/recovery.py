@@ -153,12 +153,14 @@ def _format_full_contract_prompt(
     contract: TaskContract,
     *,
     attempt_no: int,
+    request_id: str,
     old_thread: str,
     error_class: str,
     detail: str,
 ) -> str:
     lines = [
         f"Replacement worker for task {task['task_id']} (attempt {attempt_no} of {contract.retry_limit}).",
+        f"Attempt-ID: {request_id}",
         f"Prior thread {old_thread} stopped after {error_class}: {sanitize_alert_text(detail)}.",
         "Preserve all existing commits and uncommitted changes in this workspace.",
         f"Goal: {contract.goal}",
@@ -269,6 +271,37 @@ def _prove_stopped_and_archive(
     return vthread.get("archived") is True and vthread.get("activeRunId") is None
 
 
+def _items_contain_marker(read_payload: dict[str, Any], marker: str) -> bool:
+    for item in read_payload.get("items") or []:
+        text = str(item.get("text") or item.get("message") or "")
+        if marker in text:
+            return True
+    for msg in read_payload.get("messages") or []:
+        text = str(msg.get("text") or "")
+        if marker in text:
+            return True
+    return False
+
+
+def _find_existing_replacement_thread(
+    client: T3Client, task: dict[str, Any], request_id: str
+) -> dict[str, Any] | None:
+    """Look up an already-launched replacement thread across fresh auth sessions using Attempt-ID."""
+    marker = f"Attempt-ID: {request_id}"
+    expected_title = f"{task['owner_role']} · {task['task_id']}"
+    old_thread = task.get("thread_id")
+    for cand in client.list_threads():
+        cid = cand.get("threadId")
+        if not cid or cid == old_thread or cand.get("archived"):
+            continue
+        if cand.get("title") != expected_title:
+            continue
+        snap = client.read_thread(cid, view="activity", limit=20, run_limit=2)
+        if _items_contain_marker(snap, marker):
+            return snap.get("thread") or cand
+    return None
+
+
 def _reconcile_pending_attempt(
     ledger: TaskLedger,
     client: T3Client,
@@ -278,21 +311,11 @@ def _reconcile_pending_attempt(
     *,
     now: float,
 ) -> dict[str, Any] | None:
-    """Check whether a previously unconfirmed pending attempt already landed in T3."""
+    """Check live T3 items and thread list to see if an unconfirmed attempt already landed."""
     req_id = pending_attempt["request_id"]
+    marker = f"Attempt-ID: {req_id}"
     thread_id = task["thread_id"]
-    messages = snapshot.get("messages") or []
-    matched_msg = next((m for m in messages if m.get("clientRequestId") == req_id), None)
-    if matched_msg is None:
-        try:
-            msg_view = client.read_thread(thread_id, view="messages", limit=20, run_limit=2)
-            matched_msg = next(
-                (m for m in (msg_view.get("messages") or []) if m.get("clientRequestId") == req_id),
-                None,
-            )
-        except T3UnreachableError:
-            return {"task_id": task["task_id"], "action": "unknown", "reason": "T3 unreachable reconciling pending attempt"}
-    if matched_msg is not None:
+    if _items_contain_marker(snapshot, marker):
         latest_run = (snapshot.get("thread") or {}).get("latestRunId")
         ledger.finish_attempt(
             task["task_id"],
@@ -309,6 +332,41 @@ def _reconcile_pending_attempt(
             "attempt_no": pending_attempt["attempt_no"],
             "request_id": req_id,
             "run_id": latest_run,
+        }
+    try:
+        found = _find_existing_replacement_thread(client, task, req_id)
+    except T3UnreachableError:
+        return {"task_id": task["task_id"], "action": "unknown", "reason": "T3 unreachable reconciling pending launch"}
+    if found is not None:
+        new_tid = found["threadId"]
+        new_run = found.get("latestRunId") or found.get("activeRunId")
+        sel = found.get("modelSelection") or {}
+        ledger.bind_thread(
+            task["task_id"],
+            thread_id=new_tid,
+            run_id=new_run,
+            provider_instance=sel.get("instanceId"),
+            model=sel.get("model"),
+            now=now,
+        )
+        ledger.finish_attempt(
+            task["task_id"],
+            int(pending_attempt["attempt_no"]),
+            "started",
+            run_id=new_run,
+            thread_id=new_tid,
+            provider_instance=sel.get("instanceId"),
+            model=sel.get("model"),
+            now=now,
+        )
+        ledger.set_state(task["task_id"], "active", now=now)
+        return {
+            "task_id": task["task_id"],
+            "action": "reconciled_pending",
+            "attempt_no": pending_attempt["attempt_no"],
+            "request_id": req_id,
+            "thread_id": new_tid,
+            "run_id": new_run,
         }
     return None
 
@@ -327,6 +385,39 @@ def _replace_worker(
 ) -> dict[str, Any]:
     old_thread = task["thread_id"]
     try:
+        existing_rep = _find_existing_replacement_thread(client, task, attempt["request_id"])
+        if existing_rep is not None:
+            new_tid = existing_rep["threadId"]
+            new_run = existing_rep.get("latestRunId") or existing_rep.get("activeRunId")
+            ledger.bind_thread(
+                task["task_id"],
+                thread_id=new_tid,
+                run_id=new_run,
+                provider_instance=selection["instanceId"],
+                model=selection["model"],
+                now=now,
+            )
+            ledger.finish_attempt(
+                task["task_id"],
+                attempt["attempt_no"],
+                "started",
+                run_id=new_run,
+                thread_id=new_tid,
+                provider_instance=selection["instanceId"],
+                model=selection["model"],
+                error_class=error_class,
+                error_detail=detail,
+                now=now,
+            )
+            ledger.set_state(task["task_id"], "active", now=now)
+            return {
+                "task_id": task["task_id"],
+                "action": "reconciled_pending",
+                "thread_id": new_tid,
+                "run_id": new_run,
+                "attempt_no": attempt["attempt_no"],
+                "request_id": attempt["request_id"],
+            }
         old_snap = client.read_thread(old_thread, limit=2, run_limit=1)
         stopped = _prove_stopped_and_archive(client, old_thread, wait_ms=wait_ms)
     except T3UnreachableError as exc:
@@ -363,6 +454,7 @@ def _replace_worker(
         task,
         contract,
         attempt_no=int(attempt["attempt_no"]),
+        request_id=attempt["request_id"],
         old_thread=old_thread,
         error_class=error_class,
         detail=detail,
@@ -601,7 +693,8 @@ def recover_task(
             )
 
         msg = (
-            f"Switched to {next_sel['instanceId']}/{next_sel['model']} after quota error on {task_id}. "
+            f"Switched to {next_sel['instanceId']}/{next_sel['model']} after quota error on {task_id}.\n"
+            f"Attempt-ID: {attempt['request_id']}\n"
             f"Continue from your existing work and report DONE with an Evidence: line."
         )
         try:
@@ -679,14 +772,16 @@ def recover_task(
     )
     if error_class == "finished_unreported":
         prompt = (
-            f"Your run for task {task_id} ended without a DONE report. "
+            f"Your run for task {task_id} ended without a DONE report.\n"
+            f"Attempt-ID: {attempt['request_id']}\n"
             f"Verify your checks and send DONE with an Evidence: line, or BLOCKED if stuck."
         )
     else:
         prompt = (
             f"Continuing task {task_id} (attempt {attempt['attempt_no']} of {task['max_retries']}) "
-            f"after {error_class}: {sanitize_alert_text(detail)}. Keep your existing workspace changes, "
-            f"finish the contract, and report DONE with an Evidence: line."
+            f"after {error_class}: {sanitize_alert_text(detail)}.\n"
+            f"Attempt-ID: {attempt['request_id']}\n"
+            f"Keep your existing workspace changes, finish the contract, and report DONE with an Evidence: line."
         )
     try:
         sent = client.send_message(

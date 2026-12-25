@@ -447,6 +447,52 @@ class FirstMateE2ETests(unittest.TestCase):
                 route_answer(ledger, t3, task_id="t11-q", answer="Yes", request_id="req-wrong", role_threads=roles)
             self.assertEqual(ledger.get_task("t11-q")["state"], "question")
 
+            # 6. Question answered directly in T3 UI, then second question arrives -> no crash, climbs cleanly
+            t3.threads[wtid4].pending_questions.clear()
+            t3.threads[wtid4].status = "running"
+            watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=False), now=1010.0)
+            self.assertEqual(ledger.get_task("t11-q")["state"], "active")
+            t3.simulate_question(wtid4, "req-second", "Second question?")
+            q2 = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=False), now=1020.0)
+            self.assertEqual(q2["actions"][-1]["action"], "question_escalated")
+            self.assertEqual(q2["actions"][-1]["request_id"], "req-second")
+
+            # 7. Approval clears on healthy, and a second approval alerts again
+            wtid5 = self.spawn_worker(ledger, t3, proj_id, "t11-appr")
+            t3.simulate_approval(wtid5, "appr-1", "Run deploy?")
+            a1 = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=False), now=1000.0)
+            self.assertTrue(any(k.startswith("approval:t11-appr:") for k in a1["alerts"]))
+            t3.threads[wtid5].pending_approvals.clear()
+            t3.threads[wtid5].status = "running"
+            watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=False), now=1010.0)
+            t3.simulate_approval(wtid5, "appr-2", "Run second deploy?")
+            a2 = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=False), now=1020.0)
+            self.assertTrue(any(k.startswith("approval:t11-appr:") for k in a2["alerts"]))
+
+            # 8. Lost launch_thread reply + fresh auth session reconciles without duplicate worker
+            wtid6 = self.spawn_worker(ledger, t3, proj_id, "t11-dup", retry_limit=2)
+            t3.threads[wtid6].refuse_configure = True
+            t3.simulate_run_result(wtid6, "failed", error="429 quota exceeded")
+            launches_before = len(t3.launch_log)
+            t3.fail_after_next_launch = True
+            l1 = recover_task(
+                ledger, t3, "t11-dup",
+                opts=RecoveryOptions(auto_plan_switch=True, auto_replace=True),
+                apply=True,
+                now=1000.0,
+            )
+            self.assertEqual(l1["action"], "launch_unconfirmed")
+            self.assertEqual(len(t3.launch_log), launches_before + 1)
+            t3.sent_requests.clear()  # Simulate fresh auth session
+            l2 = recover_task(
+                ledger, t3, "t11-dup",
+                opts=RecoveryOptions(auto_plan_switch=True, auto_replace=True),
+                apply=True,
+                now=1010.0,
+            )
+            self.assertEqual(l2["action"], "reconciled_pending")
+            self.assertEqual(len(t3.launch_log), launches_before + 1)  # Zero duplicate launch!
+
 
 if __name__ == "__main__":
     unittest.main()

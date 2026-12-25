@@ -282,6 +282,7 @@ class FakeT3Client:
         self.launch_log: list[dict[str, Any]] = []
         self.configure_log: list[dict[str, Any]] = []
         self.fail_after_next_send = False
+        self.fail_after_next_launch = False
         self.providers: list[dict[str, Any]] = [
             {
                 "providerInstanceId": "claudeAgent",
@@ -452,6 +453,11 @@ class FakeT3Client:
         if cid:
             self.sent_requests[cid] = result
         self.launch_log.append(dict(payload, threadId=tid))
+        if self.fail_after_next_launch:
+            self.fail_after_next_launch = False
+            raise T3DeliveryUnconfirmedError(
+                "launch_unconfirmed", "simulated crash after server launched thread", 7
+            )
         return result
 
     def _append_send(self, thread: FakeThread, message: str, cid: str) -> dict[str, Any]:
@@ -461,7 +467,10 @@ class FakeT3Client:
         run_id = f"run-{self._run_seq}"
         now = time.time()
         thread.messages.append(
-            {"messageId": msg_id, "role": "user", "text": message, "clientRequestId": cid, "at": now}
+            {"messageId": msg_id, "role": "user", "text": message, "at": now}
+        )
+        thread.items.append(
+            {"id": msg_id, "type": "user_message", "runId": run_id, "text": message}
         )
         thread.runs.append(
             {"runId": run_id, "status": "running", "startedAt": now, "completedAt": None, "error": None}
@@ -520,7 +529,6 @@ class FakeT3Client:
             "thread": self._serialize_thread(thread),
             "recentRuns": list(reversed(thread.runs[-run_limit:])),
             "items": items[-limit:],
-            "messages": thread.messages[-limit:],
         }
 
     def wait_thread(

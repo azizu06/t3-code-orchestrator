@@ -58,14 +58,15 @@ def _format_wake_message(wake: dict[str, Any]) -> str:
 def _wake_already_in_thread(
     client: T3Client, thread_id: str, wake: dict[str, Any]
 ) -> bool:
-    """Reconcile against T3's thread messages so retries across fresh auth sessions never duplicate."""
-    read = client.read_thread(thread_id, view="messages", limit=25, run_limit=2)
-    cid = wake["client_request_id"]
+    """Reconcile against live T3 activity items using Wake-ID so retries across fresh sessions never duplicate."""
+    read = client.read_thread(thread_id, view="activity", limit=40, run_limit=2)
     marker = f"Wake-ID: {wake['wake_id']}"
-    for msg in read.get("messages") or []:
-        if msg.get("clientRequestId") == cid:
+    for item in read.get("items") or []:
+        text = str(item.get("text") or item.get("message") or "")
+        if marker in text:
             return True
-        text = msg.get("text") or ""
+    for msg in read.get("messages") or []:
+        text = str(msg.get("text") or "")
         if marker in text:
             return True
     return False
@@ -325,10 +326,9 @@ def route_answer(
     }
 
 
-def _clear_worker_incidents(ledger: TaskLedger, task_id: str, *, now: float) -> None:
-    prefix = f"worker:{task_id}:"
+def _clear_task_incidents(ledger: TaskLedger, task_id: str, *, now: float) -> None:
     for inc in ledger.open_incidents():
-        if inc["incident_key"].startswith(prefix):
+        if inc.get("task_id") == task_id:
             ledger.clear_incident(inc["incident_key"], now=now)
 
 
@@ -439,7 +439,9 @@ def watch_cycle(
             stuck_after_secs=opts.stuck_after_secs,
         )
         if err_class == "healthy":
-            _clear_worker_incidents(ledger, tid, now=stamp)
+            _clear_task_incidents(ledger, tid, now=stamp)
+            if state == "question":
+                ledger.set_state(tid, "active", now=stamp)
             continue
 
         if err_class == "waiting_human_question":
@@ -455,6 +457,8 @@ def watch_cycle(
                 now=stamp,
             )
             if should_notify:
+                if task.get("ask_path"):
+                    ledger.set_state(tid, "active", now=stamp)
                 climb_question(
                     ledger,
                     task_id=tid,
@@ -469,7 +473,10 @@ def watch_cycle(
             continue
 
         if err_class == "waiting_human_approval":
-            inc_key = f"approval:{tid}:{pending.get('approvalCount', 1)}"
+            appr_sig = ",".join(sorted(str(a) for a in (pending.get("approvals") or []))) or str(
+                pending.get("approvalCount", 1)
+            )
+            inc_key = f"approval:{tid}:{appr_sig}"
             _, should_notify = ledger.record_incident(
                 inc_key,
                 kind="human_approval",

@@ -767,14 +767,16 @@ class TaskLedger:
                 raise LedgerError(f"unknown task {task_id!r}")
             if row["state"] in TERMINAL_STATES:
                 raise LedgerError(f"cannot reopen terminal task {task_id!r} ({row['state']})")
+            clear_ask = state != "question"
             conn.execute(
                 """UPDATE tasks SET
                     state=?,
+                    ask_path_json=CASE WHEN ? THEN '[]' ELSE ask_path_json END,
                     last_error_class=COALESCE(?, last_error_class),
                     last_error_detail=COALESCE(?, last_error_detail),
                     last_event_at=?, updated_at=?
                 WHERE task_id=?""",
-                (state, error_class, error_detail, stamp, stamp, task_id),
+                (state, 1 if clear_ask else 0, error_class, error_detail, stamp, stamp, task_id),
             )
             updated = conn.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
             return self._row_to_task(updated)  # type: ignore[return-value]
