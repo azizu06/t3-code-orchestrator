@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 500" width="720" height="500" role="img" aria-label="Illustration: each agent thread is a line. Hub assigns checkout-bug to backend, backend launches crew-1, crew-1 hits a quota error at 6 percent and moves to Codex with its worktree intact, and the checked result returns to hub.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 500" width="720" height="500" role="img" aria-label="Illustration: each agent thread is a line. Hub assigns checkout-bug to backend, backend launches crew-1, crew-1 hits 429 and moves to Codex with its worktree intact, and the checked result returns to hub.">
   <style>
     :root {
       --bg: #141413;
@@ -285,7 +285,7 @@
   <text id="t-c1" class="meta" x="308" y="346" text-anchor="start">claude</text>
   <text id="t-q" class="accent-bold" x="386" y="408" text-anchor="end">429</text>
   <text id="t-sw" class="accent-label" x="424" y="408" text-anchor="start">watch: switch plan</text>
-  <text id="t-c2" class="accent-bold" x="424" y="346" text-anchor="start">codex 71%</text>
+  <text id="t-c2" class="accent-bold" x="424" y="346" text-anchor="start">codex</text>
   <text id="t-done" class="event-label" x="590" y="298" text-anchor="end">DONE + 42 tests</text>
   <text id="t-ver" class="event-label" x="646" y="194" text-anchor="end">verified</text>
 

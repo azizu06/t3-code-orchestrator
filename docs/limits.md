@@ -15,7 +15,7 @@
 
 - `first-mate` (CLI, SQLite ledger, `/mcp` client, watcher, recovery ladder), `agent-route`, `t3-delegate-guard`, `routine-host`, and the full offline test suite run on both macOS and Linux.
 - Live `plan-failover` bundle execution targets the macOS T3 Code desktop bundle by default unless `PLAN_FAILOVER_T3_APP` points to a compatible bundle. `routine-owners` checks for `launchd` and the Claude desktop app, and `t3-hub-deliver` default desktop notifications via `osascript`, run on macOS (`t3-hub-deliver` also accepts `T3_HUB_DELIVER_NOTIFY`).
-- Quota-ranked selection uses an optional `quota-axi` command on `PATH` returning the JSON schema in [quota-axi](quota-axi.md). Without `quota-axi`, `first-mate` plan switching falls back to T3 catalog order.
+- `first-mate` plan switching uses T3's live `orchestrator_capabilities` catalog order and does not call `quota-axi`. The optional `quota-axi` command on `PATH` (returning the JSON schema in [quota-axi](quota-axi.md)) is used by `agent-route --pick`, `plan-failover`, and `t3-delegate-guard`.
 
 ## What legacy `plan-failover` covers
 

@@ -60,9 +60,10 @@ sequenceDiagram
     S->>C: TASK checkout-bug-fix
     C->>L: ACK, then DONE + Evidence
     Note over L: state = reported (unverified)
-    S->>L: task verify --revision rev --passed
-    Note over L: state = verified
+    S->>L: task verify checkout-bug-fix --verifier backend --revision rev --passed
+    Note over L: child state = verified
     S->>H: DONE + checked Evidence
-    H->>L: task deliver
+    H->>L: task verify checkout-bug --verifier hub --revision rev --passed
+    H->>L: task deliver checkout-bug
     Note over L: state = delivered
 ```

@@ -6,7 +6,7 @@
 
 Local scripts and role contracts for running an autonomous agent hierarchy on top of T3 Code. You talk to one First Mate thread (`hub`). It splits work into contracted tasks for persistent Second Mates and single-job Crew Mates, verifies evidence before reporting anything done, and leaves watching, bounded recovery and plan switching to deterministic scripts that spend zero model tokens.
 
-<img alt="Illustration: each agent thread is a line. Hub assigns checkout-bug to backend, backend launches crew-1, crew-1 hits a quota error at 6 percent and moves to Codex with its worktree intact, and the checked result returns to hub." src="docs/assets/demo-loop.svg" width="720">
+<img alt="Illustration: each agent thread is a line. Hub assigns checkout-bug to backend, backend launches crew-1, crew-1 hits 429 and moves to Codex with its worktree intact, and the checked result returns to hub." src="docs/assets/demo-loop.svg" width="720">
 
 <sub>Illustration.</sub>
 
@@ -76,26 +76,26 @@ flowchart TD
     style space fill:none,stroke:none
 ```
 
-All eight protocol verbs (`TASK`, `ACK`, `UPDATE`, `ASK`, `ANSWER`, `BLOCKED`, `DONE`, `FAILED`) share one task ID and move one level at a time. When a Crew Mate asks a question, it climbs until a level with authority answers, and the answer returns down the same path. See [commands](docs/commands.md#a-handoff).
+All eight protocol verbs (`TASK`, `ACK`, `UPDATE`, `ASK`, `ANSWER`, `BLOCKED`, `DONE`, `FAILED`) share one task ID and move between adjacent levels (or directly between First Mate and a Crew Mate on small one-off tasks). When a Crew Mate asks a question, it climbs until a level with authority answers, and the answer returns down the same path. See [commands](docs/commands.md#a-handoff).
 
 ## How recovery works
 
-When `first-mate watch` spots a failed or stalled worker, it runs a bounded five-step ladder with one idempotent request ID per task and attempt:
+When `first-mate watch` spots a failed or stalled worker, it runs a bounded five-step ladder with one idempotent request ID per task and attempt (automatic continue, plan switching and worker replacement are each opt-in):
 
-1. Classify the error: quota, transient provider or server error, stuck, crashed, waiting on a person, or real task failure.
-2. Continue the same T3 thread so conversation history and worktree edits stay intact.
-3. On a quota error, move that thread to the next eligible plan via `t3_thread_configure` and continue it.
-4. If the thread cannot be continued or switched, stop the old run, verify it is terminal and archived, and launch a replacement in the same `existing_worktree` with the original contract and permission mode.
-5. At `retry_limit`, escalate one `BLOCKED` wake up to the owner and First Mate with a sanitized summary and one recommendation.
+1. Classify the error: quota, transient provider or server error, stuck, crashed, waiting on a person, finished unreported, or real task failure.
+2. Continue the same T3 thread (when `auto_continue` is on) so conversation history and worktree edits stay intact.
+3. On a quota error (when `auto_plan_switch` is on), move that thread to the next unconstrained provider in T3's live catalog via `t3_thread_configure` and continue it.
+4. If the thread cannot be continued or switched (and `auto_replace` is on), stop the old run, verify it is terminal and archived, and launch a replacement in the same `existing_worktree` with the original contract and permission mode.
+5. At `retry_limit`, escalate one `BLOCKED` wake up to the parent and First Mate with a sanitized summary and one recommendation.
 
 Full rules and cross-session deduplication details live in [recovery](docs/recovery.md).
 
 ## What it will not do
 
-- Never restarts a failed task with `effects: external`. The owner checks what already happened first.
+- Never restarts a failed task with `effects: external`. The parent checks what already happened first.
 - Never restarts or answers a worker waiting on a human question or a T3 permission approval.
 - Never reports a task finished without an `Evidence:` line and parent verification on that exact report revision.
-- Never sends external messages, submits forms, spends money, merges PRs, deletes data or publishes without an explicit human approval quote and bounded scope.
+- Role files instruct workers never to send external messages, submit forms, spend money, merge PRs, delete data or publish without an explicit human approval quote and bounded scope, and scripts validate approval quotes on `TASK` contracts.
 - Never discards uncommitted or unlanded worktree edits.
 - Never enables thread creation, watching, auto-continue, plan switching, replacement or `full-access` runtime mode without opt-in.
 
@@ -133,12 +133,12 @@ Pause all watching, launches, answers and recovery at any time with `touch ~/.co
 - Python 3.11 or newer and Node 22.13 or newer.
 - Tested against T3 Code `0.1.17`. Live `/mcp` commands verify server identity and required tools before mutating anything.
 - The `first-mate` CLI, `/mcp` client, SQLite ledger, watcher and offline test suite work on macOS and Linux. Live `plan-failover` bundle checks and macOS `launchd` checks target macOS.
-- Quota ranking uses an optional [`quota-axi`](docs/quota-axi.md) command on `PATH` that you supply. Without it, plan switching falls back to T3 catalog order.
+- `first-mate` plan switching uses T3's live `orchestrator_capabilities` catalog order and does not call `quota-axi`. The optional [`quota-axi`](docs/quota-axi.md) command on `PATH` (supplied by you) is used by `agent-route --pick`, `plan-failover` and `t3-delegate-guard`.
 
 What has been verified:
 
-- **Live on isolated T3 Code `0.1.17`:** OAuth pairing (`js/t3-mcp.mjs login`), idempotent `first-mate init --apply --create-threads`, `first-mate doctor`, live model switching (`t3_thread_configure`), live worker replacement (`archive` plus `existing_worktree` preserving uncommitted files and `clientRequestId` lookup), catching an interrupted worker and continuing it once on the same thread via `first-mate watch --apply --auto-continue`, parent `task verify --run-checks` and `task deliver`, and rebuilding Hub state with `first-mate start --role hub`.
-- **End to end with `FakeT3Client`:** all ten spec scenarios in [`tests/test_first_mate_e2e.py`](tests/test_first_mate_e2e.py) (full three-level delivery, single continue after failure, quota plan switch, watcher crash deduplication, retry-limit `BLOCKED` escalation, `effects: external` halt, multi-hop question/answer routing, Hub replacement rebuild, T3 unreachable unknown state, and evidence/check rejection).
+- **Live on isolated T3 Code `0.1.17`:** OAuth pairing (`js/t3-mcp.mjs login`), idempotent `first-mate init --apply --create-threads`, `first-mate doctor`, live model switching (`t3_thread_configure`), the live T3 replacement primitives (`t3_thread_organize` archive plus `t3_thread_launch` into `existing_worktree` preserving uncommitted files and `clientRequestId` lookup), catching an interrupted worker and continuing it once on the same thread via `first-mate watch --apply --auto-continue`, parent `task verify --run-checks` and `task deliver`, and rebuilding Hub state with `first-mate start --role hub`.
+- **End to end with `FakeT3Client`:** all ten spec scenarios in [`tests/test_first_mate_e2e.py`](tests/test_first_mate_e2e.py), including automatic quota-error plan switching and full `_replace_worker` ladder replacement, plus watcher crash deduplication, retry-limit `BLOCKED` escalation, `effects: external` halt, multi-hop question/answer routing, Hub replacement rebuild, T3 unreachable unknown state, and evidence/check rejection.
 
 See [T3 capabilities](docs/t3-capabilities.md) and [limits](docs/limits.md) for what scripts can call directly vs what requires an in-thread agent turn.
 

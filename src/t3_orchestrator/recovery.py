@@ -453,7 +453,7 @@ def _replace_worker(
         ws = {"type": "root"}
 
     old_thread_obj = old_snap.get("thread") or {}
-    runtime_mode = old_thread_obj.get("runtimeMode") or "full-access"
+    runtime_mode = old_thread_obj.get("runtimeMode") or "approval-required"
     project_id = old_thread_obj.get("projectId")
     progress_note = _format_full_contract_prompt(
         task,

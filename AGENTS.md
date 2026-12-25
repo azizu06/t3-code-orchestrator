@@ -23,7 +23,7 @@ Get an explicit yes for each action before running it:
 | Node 22.13+ | `node -v` | `/mcp` client, plan switching, tests |
 | T3 Code `0.1.17` | `command -v t3 \|\| test -x ~/.t3/bin/t3` | live `first-mate` commands (server identity and tool gate fail closed on mismatches) |
 | `git` | `command -v git` | clone and worktree tasks |
-| `quota-axi` (optional) | `command -v quota-axi` | `agent-route --pick` and quota-ranked failover. Supplied by the user per [docs/quota-axi.md](docs/quota-axi.md); `first-mate` falls back to T3 catalog order without it. |
+| `quota-axi` (optional) | `command -v quota-axi` | `agent-route --pick`, `plan-failover`, and `t3-delegate-guard` quota checks. Supplied by the user per [docs/quota-axi.md](docs/quota-axi.md). `first-mate` plan switching uses T3's live catalog order and does not require `quota-axi`. |
 
 Missing T3 Code or `quota-axi` is fine through step 2.
 
@@ -40,7 +40,7 @@ Done when stdout prints `Linked 15 commands in <home>/.local/bin and initialized
 
 `install.sh` symlinks `bin/*` into `~/.local/bin`, so keep the clone in place. It skips `first-mate.json` and `hierarchy.json` so placeholder IDs are never adopted. If it exits `1` with `Refusing to overwrite existing commands`, show the conflicting names to your user and ask before passing `--force`.
 
-## 2. Check offline
+## 2. Check offline and preview init
 
 Run these before touching T3 Code:
 
@@ -49,28 +49,21 @@ Run these before touching T3 Code:
 | `first-mate demo` | prints steps 1 to 3 ending `reported -> verified -> delivered` | 0 |
 | `first-mate doctor --offline` | `python` and `node` are `[OK]`; uninitialized config/hierarchy are `[WARN]` | 0 |
 | `agent-route --kind review --difficulty medium` | line starting `ROUTE v1 kind=review` | 0 |
-| `python3 tests/run_all.py` | ends `All Python and Node tests passed.` | 0 |
+| `python3 tests/run_all.py` | ends `All Python and Node tests passed.` (Node's fake MCP test binds a loopback port on `127.0.0.1`) | 0 |
+| `first-mate init --project /path/to/workspace --second-mates backend,ops` | prints dry-run plan with `runtime_mode: approval-required`, all opt-ins off, off switch and undo, without writing files | 0 |
 
-If your user only asked for an offline install and test, stop here and report.
+Show the dry-run plan to your user. If they only asked for an offline install and dry run, stop here and report.
 
-## 3. Authenticate T3 `/mcp` and dry-run init
+## 3. Authenticate T3 `/mcp`
 
-Ask your user, then pair a local `0600` OAuth token against the running T3 server:
+Ask your user first, then pair a local `0600` OAuth token against the running T3 server:
 
 ```sh
 node js/t3-mcp.mjs login --access full-access
 node js/t3-mcp.mjs status
 ```
 
-Expected: JSON with `"ok": true`, `"serverVersion"`, and `"toolCount"`. Exit `4` means credentials are missing or invalid; exit `5` means T3 is unreachable; exit `6` means a required tool is missing.
-
-Preview setup without writing files or touching T3:
-
-```sh
-first-mate init --project /path/to/workspace --second-mates backend,ops
-```
-
-Show the printed plan (project root, `runtime_mode`, Second Mates, opt-ins, off switch, undo) to your user.
+Expected: JSON with `"ok": true`, `"serverVersion"`, and `"toolCount"`. Exit `1` means T3 is unreachable or transport failed; exit `3` means OAuth or tool refusal; exit `4` means credentials are missing/invalid or the capability gate refused.
 
 ## 4. Apply setup and verify live
 
@@ -92,7 +85,7 @@ Verify live state before scheduling anything:
 | `first-mate doctor` | all checks `[OK]` (or `[INFO]` for optional `quota-axi`) | 0 |
 | `first-mate start --role hub` | prints `T3 server: reachable` and installed role contract path | 0 |
 | `first-mate status` | prints `T3: reachable`, automation state, and task queues | 0 |
-| `first-mate watch --report-only` | JSON with `"status": "ok"` and zero mutations | 0 |
+| `first-mate watch --report-only` | JSON with `"status": "ok"`, `"wakes": {"sent": []}`, and zero T3 mutations | 0 |
 
 Load the installed role contracts from `~/.config/t3-orchestrator/roles/` (`first-mate.md`, `second-mate.md`, `crew-mate.md`) in the corresponding T3 threads.
 
@@ -131,7 +124,7 @@ Delegation guard hooks are optional and never auto-edited by `install.sh` or `fi
 ## Exit codes
 
 - `first-mate`: `0` success (or cleanly paused on `watch`/`recover`), `1` refusal, failed check, or error, `2` CLI usage error.
-- `js/t3-mcp.mjs`: `0` success, `1` error, `2` usage, `4` auth/contract refusal, `5` T3 unreachable, `6` capability gate mismatch, `7` ambiguous mutation outcome (reconcile before retry).
+- `js/t3-mcp.mjs`: `0` success, `1` transport/unreachable or runtime error, `2` CLI usage error, `3` tool or OAuth refusal, `4` credential, contract, or capability gate refusal, `7` ambiguous mutation outcome (reconcile before retry).
 
 ## What each command reads and writes
 
@@ -145,8 +138,8 @@ State lives under `~/.local/state/t3-orchestrator/`.
 | `first-mate start` / `status` | `handoffs.sqlite`, T3 `/mcp` | nothing |
 | `first-mate task create` / `ack` / `update` / `done` / `verify` / `deliver` | config, `handoffs.sqlite` | `handoffs.sqlite` |
 | `first-mate task launch` / `answer` | config, `handoffs.sqlite`, T3 `/mcp` | `handoffs.sqlite` and T3 thread launch or message |
-| `first-mate watch --report-only` | config, `handoffs.sqlite`, T3 `/mcp` | nothing in T3; reports planned actions |
-| `first-mate watch --apply` / `recover --apply` | config, `handoffs.sqlite`, T3 `/mcp`, optional `quota-axi` | `handoffs.sqlite` and opted-in T3 continue, configure, archive, replace, or wake calls |
+| `first-mate watch --report-only` | config, `handoffs.sqlite`, T3 `/mcp` | sends nothing to T3; records incidents and pending wakes locally in `handoffs.sqlite` |
+| `first-mate watch --apply` / `recover --apply` | config, `handoffs.sqlite`, T3 `/mcp` | `handoffs.sqlite` and opted-in T3 continue, configure, archive, replace, or wake calls |
 | `first-mate wake ack` | `handoffs.sqlite` | marks wake acknowledged in `handoffs.sqlite` |
 | `plan-failover` / `t3-hub-deliver` / `mate-status` | config, T3 SQLite/CLI, `quota-axi` | see [docs/commands.md](docs/commands.md) |
 
