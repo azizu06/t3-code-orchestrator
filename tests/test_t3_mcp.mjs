@@ -91,7 +91,13 @@ const server = http.createServer((req, res) => {
           return;
         }
         if (sendMode === 'empty_result') {
-          reply({ structuredContent: null, content: [] });
+          reply({ structuredContent: {}, content: [] });
+          return;
+        }
+        if (sendMode === 'abort_after_headers') {
+          res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'sid-1' });
+          res.write('{"jsonrpc":"2.0"');
+          res.socket.destroy();
           return;
         }
         reply({
@@ -235,7 +241,27 @@ try {
     'empty result',
   );
   assert.equal(r.status, 7);
+
+  sendMode = 'abort_after_headers';
+  r = await runCli(
+    ['send', '--thread', 'mcp:t1', '--client-request-id', 'cid-5', '--token-file', tokenPath],
+    'aborted stream',
+  );
+  assert.equal(r.status, 7);
+  assert.equal(JSON.parse(r.stdout).error.code, 'delivery_unconfirmed');
   sendMode = 'ok';
+
+  // --bootstrap rejects any payload carrying a message
+  r = await runCli([
+    'launch',
+    '--bootstrap',
+    '--payload',
+    JSON.stringify({ projectId: 'p1', title: 'worker', message: 'bypass' }),
+    '--token-file',
+    tokenPath,
+  ]);
+  assert.equal(r.status, 4);
+  assert.equal(JSON.parse(r.stdout).error.code, 'bootstrap_idle_only');
 
   // Launch without contract/depth metadata refuses with exit 4
   r = await runCli([
@@ -248,7 +274,7 @@ try {
   assert.equal(r.status, 4);
   assert.equal(JSON.parse(r.stdout).error.code, 'contract_required');
 
-  // Launch with depth > 2 refuses with exit 4
+  // Launch with incomplete contract (missing allowed_scope/retry_limit) refuses with exit 4
   const validLaunch = {
     projectId: 'p1',
     title: 'worker',
@@ -257,9 +283,28 @@ try {
     _meta: {
       task_id: 't1',
       depth: 2,
-      contract: { goal: 'fix', done_when: [{ kind: 'command', value: 'true' }], effects: 'local', delivery: 'pr' },
+      contract: {
+        goal: 'fix',
+        done_when: [{ kind: 'command', value: 'true' }],
+        allowed_scope: ['src/'],
+        effects: 'local',
+        delivery: 'pr',
+        retry_limit: 2,
+      },
     },
   };
+  r = await runCli([
+    'launch',
+    '--payload',
+    JSON.stringify({
+      ...validLaunch,
+      _meta: { ...validLaunch._meta, contract: { ...validLaunch._meta.contract, allowed_scope: [] } },
+    }),
+    '--token-file',
+    tokenPath,
+  ]);
+  assert.equal(r.status, 4);
+  assert.equal(JSON.parse(r.stdout).error.code, 'contract_invalid');
   r = await runCli([
     'launch',
     '--payload',

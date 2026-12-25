@@ -19,7 +19,7 @@ ENVELOPE_RE = re.compile(
     r"\[id=([a-zA-Z0-9_-]{1,96})\]\s+(.+)$",
     re.S,
 )
-EVIDENCE_RE = re.compile(r"(?im)^Evidence:\s*\S")
+EVIDENCE_RE = re.compile(r"(?im)^Evidence:[ \t]*\S")
 
 
 class ProtocolError(ValueError):

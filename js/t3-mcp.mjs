@@ -249,6 +249,7 @@ export class McpSession {
     };
     if (this.sid) headers['mcp-session-id'] = this.sid;
     let res;
+    let text;
     try {
       res = await fetch(`${this.origin}/mcp`, {
         method: 'POST',
@@ -256,15 +257,15 @@ export class McpSession {
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs ?? this.timeoutMs),
       });
+      this.sid = res.headers.get('mcp-session-id') ?? this.sid;
+      text = await res.text();
     } catch (err) {
       throw new Refusal(
         'transport',
-        `T3 at ${this.origin} is unreachable: ${err.cause?.code || err.name}: ${err.message}`,
+        `T3 at ${this.origin} is unreachable or closed mid-reply: ${err.cause?.code || err.name}: ${err.message}`,
         1,
       );
     }
-    this.sid = res.headers.get('mcp-session-id') ?? this.sid;
-    const text = await res.text();
     if (res.status === 401 || res.status === 403) {
       throw new Refusal('unauthorized', `T3 at ${this.origin} rejected credential (HTTP ${res.status})`, 4);
     }
@@ -324,7 +325,12 @@ export class McpSession {
       const err = extractToolError(data, result?.content);
       throw new Refusal(err.code, `T3 ${name} failed: ${err.message}`, 3, { tool: name });
     }
-    if (data === null || typeof data !== 'object') {
+    if (
+      data === null ||
+      typeof data !== 'object' ||
+      Array.isArray(data) ||
+      Object.keys(data).length === 0
+    ) {
       throw new Refusal('empty_result', `T3 ${name} returned an empty or non-object result`, 1, {
         tool: name,
       });
@@ -598,15 +604,22 @@ function validateLaunchPayload(payload, flags) {
     usage('launch payload requires a non-empty title');
   }
   const bootstrap = flags.bootstrap === true;
-  if (!bootstrap && payload.message) {
-    // Non-bootstrap worker launches must supply a validated contract + depth <= 2 + clientRequestId.
+  if (bootstrap && payload.message) {
+    throw new Refusal(
+      'bootstrap_idle_only',
+      '--bootstrap is only valid for idle setup threads without a message',
+      4,
+    );
+  }
+  if (!bootstrap) {
     const meta = payload._meta;
     if (
       !meta ||
       typeof meta !== 'object' ||
+      Array.isArray(meta) ||
       typeof meta.task_id !== 'string' ||
       !meta.task_id.trim() ||
-      typeof meta.depth !== 'number' ||
+      !Number.isInteger(meta.depth) ||
       meta.depth < 0 ||
       meta.depth > 2
     ) {
@@ -619,13 +632,34 @@ function validateLaunchPayload(payload, flags) {
     const c = meta.contract;
     const validEffects = ['none', 'local', 'external'];
     const validDelivery = ['report', 'branch', 'pr'];
+    const validCheckKinds = ['command', 'file', 'pr_green', 'assertion'];
+    const checksValid =
+      Array.isArray(c?.done_when) &&
+      c.done_when.length > 0 &&
+      c.done_when.every((item) =>
+        typeof item === 'string'
+          ? item.trim().length > 0
+          : item &&
+            typeof item === 'object' &&
+            validCheckKinds.includes(item.kind) &&
+            typeof item.value === 'string' &&
+            item.value.trim().length > 0,
+      );
+    const scopeValid =
+      Array.isArray(c?.allowed_scope) &&
+      c.allowed_scope.length > 0 &&
+      c.allowed_scope.every((s) => typeof s === 'string' && s.trim().length > 0);
+    const retryValid =
+      Number.isInteger(c?.retry_limit) && c.retry_limit >= 0 && c.retry_limit <= 5;
     if (
       !c ||
       typeof c !== 'object' ||
+      Array.isArray(c) ||
       typeof c.goal !== 'string' ||
       !c.goal.trim() ||
-      !Array.isArray(c.done_when) ||
-      c.done_when.length === 0 ||
+      !checksValid ||
+      !scopeValid ||
+      !retryValid ||
       !validEffects.includes(c.effects) ||
       !validDelivery.includes(c.delivery) ||
       typeof payload.clientRequestId !== 'string' ||
@@ -633,7 +667,7 @@ function validateLaunchPayload(payload, flags) {
     ) {
       throw new Refusal(
         'contract_invalid',
-        'worker launch contract missing goal, done_when, effects, delivery, or clientRequestId',
+        'worker launch contract missing valid goal, done_when, allowed_scope, effects, delivery, retry_limit, or clientRequestId',
         4,
       );
     }

@@ -122,7 +122,7 @@ class ProtocolTests(unittest.TestCase):
                 target_level=1,
                 kind="DONE",
                 task_id="task-1",
-                body="Finished with no proof",
+                body="Finished.\nEvidence:\nordinary next line",
             )
         for kind in ("ACK", "UPDATE", "ASK", "BLOCKED", "FAILED"):
             env = build_envelope(
@@ -218,17 +218,16 @@ class LedgerTests(unittest.TestCase):
             )
             self.assertEqual(ledger.get_task("feat-1-worker")["state"], "active")
 
-            ledger.record_envelope(
-                build_envelope(
-                    sender="crew-feat-1",
-                    target="backend",
-                    sender_level=2,
-                    target_level=1,
-                    kind="DONE",
-                    task_id="feat-1-worker",
-                    body="Endpoint ready.\nEvidence: unittest passed",
-                )
+            done1 = build_envelope(
+                sender="crew-feat-1",
+                target="backend",
+                sender_level=2,
+                target_level=1,
+                kind="DONE",
+                task_id="feat-1-worker",
+                body="Endpoint ready.\nEvidence: unittest passed",
             )
+            ledger.record_envelope(done1)
             self.assertEqual(ledger.get_task("feat-1-worker")["state"], "reported")
 
             # Cannot deliver while only reported
@@ -241,35 +240,46 @@ class LedgerTests(unittest.TestCase):
                 verifier_role="backend",
                 checks_passed=False,
                 detail="integration test failed",
+                report_revision=done1.client_request_id,
             )
             self.assertEqual(failed_ver["state"], "failed")
             with self.assertRaises(LedgerError):
                 ledger.deliver_task("feat-1-worker", summary="Shipped")
 
-            # Re-report and pass verification -> delivery allowed
-            ledger.record_envelope(
-                build_envelope(
-                    sender="crew-feat-1",
-                    target="backend",
-                    sender_level=2,
-                    target_level=1,
-                    kind="DONE",
-                    task_id="feat-1-worker",
-                    body="Fixed test.\nEvidence: commit abc999 unittest passed",
-                    revision=2,
-                )
+            # Re-report and pass verification -> stale revision refused, exact revision passes
+            done2 = build_envelope(
+                sender="crew-feat-1",
+                target="backend",
+                sender_level=2,
+                target_level=1,
+                kind="DONE",
+                task_id="feat-1-worker",
+                body="Fixed test.\nEvidence: commit abc999 unittest passed",
+                revision=2,
             )
+            ledger.record_envelope(done2)
+            with self.assertRaises(LedgerError):
+                ledger.verify_task(
+                    "feat-1-worker",
+                    verifier_role="backend",
+                    checks_passed=True,
+                    detail="checked old report",
+                    report_revision=done1.client_request_id,
+                )
             verified = ledger.verify_task(
                 "feat-1-worker",
                 verifier_role="backend",
                 checks_passed=True,
                 detail="ran unittest, green",
+                report_revision=done2.client_request_id,
                 evidence_ref="abc999",
             )
             self.assertEqual(verified["state"], "verified")
 
             delivered = ledger.deliver_task("feat-1-worker", summary="Endpoint merged and verified.")
             self.assertEqual(delivered["state"], "delivered")
+            with self.assertRaises(LedgerError):
+                ledger.set_state("feat-1-worker", "active")
 
     def test_attempts_wakes_and_incidents_are_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -350,21 +360,41 @@ class LedgerTests(unittest.TestCase):
             )
             ledger.record_envelope(valid_done)
             with self.assertRaises(LedgerError):
-                ledger.verify_task("rev-1", verifier_role="crew-1", checks_passed=True, detail="self")
+                ledger.verify_task(
+                    "rev-1",
+                    verifier_role="crew-1",
+                    checks_passed=True,
+                    detail="self",
+                    report_revision=valid_done.client_request_id,
+                )
             with self.assertRaises(LedgerError):
-                ledger.verify_task("rev-1", verifier_role="other-mate", checks_passed=True, detail="nope")
+                ledger.verify_task(
+                    "rev-1",
+                    verifier_role="other-mate",
+                    checks_passed=True,
+                    detail="nope",
+                    report_revision=valid_done.client_request_id,
+                )
 
             # Retry limit 0 forbids recovery attempts even before delivery
             with self.assertRaises(LedgerError):
                 ledger.reserve_attempt("rev-1", "continue")
 
-            # Verify + deliver; terminal task forbids attempts too
-            ledger.verify_task("rev-1", verifier_role="backend", checks_passed=True, detail="verified")
+            # Verify + deliver; terminal task forbids attempts and set_state reopen
+            ledger.verify_task(
+                "rev-1",
+                verifier_role="backend",
+                checks_passed=True,
+                detail="verified",
+                report_revision=valid_done.client_request_id,
+            )
             ledger.deliver_task("rev-1", summary="shipped")
             with self.assertRaises(LedgerError):
                 ledger.reserve_attempt("rev-1", "continue")
+            with self.assertRaises(LedgerError):
+                ledger.set_state("rev-1", "active")
 
-            # 2. Multi-hop ASK climb keeps state 'question' until ANSWER reaches original asker
+            # 2. Multi-hop ASK climb keeps state 'question' even across late ACK until ANSWER reaches original asker
             ledger.create_task(
                 task_id="rev-ask",
                 owner_role="crew-2",
@@ -378,6 +408,13 @@ class LedgerTests(unittest.TestCase):
                     kind="ASK", task_id="rev-ask", body="Need port",
                 )
             )
+            after_late_ack = ledger.record_envelope(
+                build_envelope(
+                    sender="crew-2", target="backend", sender_level=2, target_level=1,
+                    kind="ACK", task_id="rev-ask", body="late ack",
+                )
+            )
+            self.assertEqual(after_late_ack["state"], "question")
             ledger.record_envelope(
                 build_envelope(
                     sender="backend", target="hub", sender_level=1, target_level=0,

@@ -678,7 +678,11 @@ class TaskLedger:
             elif envelope.kind == "TASK":
                 next_state = "assigned"
             elif envelope.kind == "ACK":
-                next_state = "active"
+                next_state = (
+                    cur_state
+                    if (cur_state in ("question", "blocked") or next_ask_path)
+                    else "active"
+                )
             elif envelope.kind == "UPDATE":
                 next_state = cur_state if cur_state in ("question", "blocked") else "active"
             elif envelope.kind == "ASK":
@@ -761,6 +765,8 @@ class TaskLedger:
             row = conn.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
             if row is None:
                 raise LedgerError(f"unknown task {task_id!r}")
+            if row["state"] in TERMINAL_STATES:
+                raise LedgerError(f"cannot reopen terminal task {task_id!r} ({row['state']})")
             conn.execute(
                 """UPDATE tasks SET
                     state=?,
@@ -780,10 +786,13 @@ class TaskLedger:
         verifier_role: str,
         checks_passed: bool,
         detail: str,
+        report_revision: str,
         evidence_ref: str | None = None,
         now: float | None = None,
     ) -> dict[str, Any]:
-        """Verify a reported DONE claim. Refuses self-verification and binds to the report revision."""
+        """Verify a reported DONE claim bound to the exact report_revision inspected."""
+        if not isinstance(report_revision, str) or not report_revision.strip():
+            raise LedgerError("verify_task requires the exact report_revision checked")
         stamp = time.time() if now is None else now
         with self._write_tx() as conn:
             row = conn.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
@@ -804,6 +813,11 @@ class TaskLedger:
             evidence = json.loads(row["evidence_json"])
             if not evidence.get("lines") or not evidence.get("report_revision"):
                 raise LedgerError(f"task {task_id!r} evidence lacks lines or report_revision")
+            if evidence["report_revision"] != report_revision.strip():
+                raise LedgerError(
+                    f"report revision mismatch for {task_id!r}: checked {report_revision!r}, "
+                    f"latest is {evidence['report_revision']!r}"
+                )
             if not detail.strip():
                 raise LedgerError("verification detail is required")
             verification = {
