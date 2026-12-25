@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { supports, goalStatus, failureClass, threadShape, maySwitch, queueReport } from '../js/plan-catalog.mjs';
+import { supports, goalStatus, failureClass, threadShape, maySwitch, queueReport, queueNotice } from '../js/plan-catalog.mjs';
 
 const model = {
   id: 'example',
@@ -161,4 +161,52 @@ assert.equal(
   exerciseReport(readyHub, 'queued', { ...report, operation: 'reportCheck' }).calls.length,
   1,
 );
+
+const notice = {
+  threadId: report.threadId,
+  key: 'b'.repeat(24),
+  message: '[plan-failover] quota devin: 100% left; next reset soon.',
+  operation: 'notice',
+};
+function exerciseNotice(thread, delivery = 'queued', request = notice) {
+  const calls = [];
+  function* call(name, args) {
+    calls.push([name, args]);
+    if (name === 't3_thread_read') return { thread };
+    assert.equal(name, 't3_thread_send');
+    assert.deepEqual(args, {
+      threadId: notice.threadId,
+      mode: 'queue',
+      message: notice.message,
+      clientRequestId: notice.key,
+    });
+    return { threadId: notice.threadId, delivery, messageId: 'notice-message', runId: 'notice-run' };
+  }
+  const result = queueNotice(call, request).next().value;
+  return { result, calls };
+}
+for (const change of [
+  { status: 'running', activeRunId: 'run' },
+  { status: 'queued', activeRunId: 'run', pendingRequestCount: 2 },
+]) {
+  const { calls, result } = exerciseNotice({ ...readyHub, ...change });
+  assert.equal(calls.length, 2);
+  assert.equal(result.outcome, 'queued');
+  assert.equal(result.messageId, 'notice-message');
+}
+for (const change of [
+  { waitingForInput: true },
+  { snoozed: true },
+  { archived: true },
+  { readOnly: true },
+  { blockedOnThreadWait: true },
+  { pendingBackgroundTasks: [{ taskId: 't', awaited: true }] },
+  { threadId: 'mcp:00000000-0000-4000-8000-000000000002' },
+]) {
+  const { calls, result } = exerciseNotice({ ...readyHub, ...change });
+  assert.equal(calls.length, 1);
+  assert.equal(result.outcome, 'deferred');
+}
+assert.throws(() => exerciseNotice(readyHub, 'answered'));
+
 console.log('plan-catalog checks passed');

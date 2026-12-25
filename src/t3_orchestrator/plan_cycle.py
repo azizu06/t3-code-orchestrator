@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime
-import hashlib
 import sqlite3
 import subprocess
 
@@ -21,15 +19,8 @@ from t3_orchestrator.plan_choice import (
     same_target,
 )
 from t3_orchestrator.plan_delivery import remember_start, reserve_delivery
-from t3_orchestrator.plan_quota import PLANS, PROVIDER
-
-
-def display_reset(reset):
-    return datetime.fromtimestamp(reset).astimezone().isoformat(timespec="minutes") if reset else "unknown"
-
-
-def event_key(*values):
-    return hashlib.sha256("\n".join(str(value) for value in values).encode()).hexdigest()[:24]
+from t3_orchestrator.plan_quota import PLANS, PROVIDER, display_reset, event_key, format_quota_windows
+from t3_orchestrator.plan_quota_alerts import update_quota_notices
 
 
 def run_cycle(t3, ids, enabled, plans_for, state, save, now, apply, still_enabled, urgent=None):
@@ -67,6 +58,28 @@ def run_cycle(t3, ids, enabled, plans_for, state, save, now, apply, still_enable
         print("T3 provider catalog unavailable. Holding model changes and queued work.")
         return False
     counts = Counter(current_lane(snapshots[name]) for name in snapshots if name != "hub")
+    notice_role = next(
+        (name for name in ids if name != "hub" and name in enabled and name in snapshots),
+        "hub",
+    )
+    try:
+        notice_plans = plans_for(notice_role, snapshots[notice_role]["selection"])
+        if not update_quota_notices(
+            t3,
+            ids,
+            enabled,
+            snapshots,
+            notice_plans,
+            state,
+            save,
+            now,
+            apply,
+            still_enabled,
+        ):
+            errors = True
+    except (KeyError, RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+        print("quota notice check unavailable")
+        errors = True
     for name in ids:
         if name not in enabled:
             continue
@@ -108,7 +121,9 @@ def run_cycle(t3, ids, enabled, plans_for, state, save, now, apply, still_enable
             if intent is not None:
                 if same_target(snapshot["selection"], intent["target"]):
                     history.update(selection=fingerprint(snapshot["selection"]), manual=False, changedAt=intent["at"])
-                    history.get("recoverAfter", {}).pop(current_lane(snapshot), None)
+                    lane_now = current_lane(snapshot)
+                    history.get("recoverAfter", {}).pop(lane_now, None)
+                    history.get("recoveredAfter", {}).pop(lane_now, None)
                     state.setdefault("outbox", {})[intent["key"]] = intent["message"]
                 elif fingerprint(snapshot["selection"]) == intent.get("previous"):
                     rejected = PROVIDER.get(intent["target"]["instanceId"])
@@ -182,9 +197,17 @@ def run_cycle(t3, ids, enabled, plans_for, state, save, now, apply, still_enable
                     lane_selection(name, old) if destination == lane else PLANS[destination].selection(name == "hub")
                 )
                 key = event_key(name, now, fingerprint(old), fingerprint(target))
+                quota_lane = destination if reason == "preferred plan reset" else lane
+                window_text = format_quota_windows(plans[quota_lane].windows) if quota_lane in plans else ""
+                if reason == "lane options missing":
+                    quota_text = ""
+                elif window_text:
+                    quota_text = f" Quota windows: {window_text}."
+                else:
+                    quota_text = f" Reset {display_reset(reset)}."
                 line = (
                     f"[plan-failover] {name} {old['instanceId']}/{old['model']} -> "
-                    f"{target['instanceId']}/{target['model']}. {reason}. Reset {display_reset(reset)}."
+                    f"{target['instanceId']}/{target['model']}. {reason}.{quota_text}"
                 )
                 if blocked(snapshot):
                     if urgent is not None and not blocked(snapshot, allow_active=True):
@@ -224,6 +247,7 @@ def run_cycle(t3, ids, enabled, plans_for, state, save, now, apply, still_enable
                     state.setdefault("outbox", {})[key] = line
                     history.pop("intent")
                     history.get("recoverAfter", {}).pop(destination, None)
+                    history.get("recoveredAfter", {}).pop(destination, None)
                     if name != "hub":
                         counts[lane] -= 1
                         counts[destination] += 1

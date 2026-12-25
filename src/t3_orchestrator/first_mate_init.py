@@ -12,6 +12,7 @@ import uuid
 
 from t3_orchestrator import scheduler
 from t3_orchestrator.config import config_dir, hierarchy_path
+from t3_orchestrator.first_mate_quota import pick_default_selection
 from t3_orchestrator.first_mate_config import (
     DEFAULT_RUNTIME_MODE,
     ROLE_FILES,
@@ -34,20 +35,8 @@ from t3_orchestrator.ledger import TaskLedger, default_ledger_root
 from t3_orchestrator.t3_client import McpT3Client, T3Client, T3Error
 
 
-def _pick_default_selection(client: T3Client, explicit_model: str | None) -> dict[str, Any]:
-    if explicit_model:
-        if ":" not in explicit_model:
-            raise ValueError("--model must use '<providerInstanceId>:<modelId>'")
-        inst, model = explicit_model.split(":", 1)
-        return {"instanceId": inst.strip(), "model": model.strip()}
-    caps = client.capabilities()
-    for prov in caps.get("providers") or []:
-        if prov.get("constraints"):
-            continue
-        models = prov.get("models") or []
-        if models:
-            return {"instanceId": prov["providerInstanceId"], "model": models[0]["id"]}
-    raise ValueError("no usable provider instance found in T3 orchestrator_capabilities")
+def _pick_default_selection(client: T3Client, explicit_model: str | None, *, brief: str | None = None) -> dict[str, Any]:
+    return pick_default_selection(client, explicit_model, brief=brief)
 
 
 def _ask_yes_no(prompt: str, default: bool = False) -> bool:

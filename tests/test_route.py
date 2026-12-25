@@ -57,6 +57,22 @@ class RouteTests(unittest.TestCase):
         self.assertIn("grok", skip_map)
         self.assertIn("agy", skip_map)
 
+
+    def test_pick_checks_each_bounded_window_before_ranking_a_plan(self):
+        row = {
+            "effectivePercentRemaining": 90,
+            "selection": {"spendPriority": 90},
+            "boundedBy": ["five_hour", "seven_day"],
+            "windows": {
+                "five_hour": {"id": "five_hour", "label": "session", "percentRemaining": 30},
+                "seven_day": {"id": "seven_day", "label": "week", "percentRemaining": 90},
+            },
+        }
+        quota = {"grok": {"all_products": row}}
+        _, ranked, skipped = route.pick("engineering", difficulty="medium", quota=quota)
+        self.assertEqual(ranked, [])
+        self.assertIn("session 30% left, needs 41%", [reason for _, _, reason in skipped])
+
     def test_stale_or_missing_quota_is_never_ranked_eligible(self):
         _, ranked, skipped = route.pick("review", difficulty="medium", quota={})
         self.assertEqual(ranked, [])

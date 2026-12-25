@@ -5,7 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { supports, goalStatus, failureClass, threadShape, maySwitch, queueReport } from './plan-catalog.mjs';
+import { supports, goalStatus, failureClass, threadShape, maySwitch, queueReport, queueNotice } from './plan-catalog.mjs';
 
 const [root] = process.argv.slice(2);
 const request = JSON.parse(readFileSync(0, 'utf8'));
@@ -16,6 +16,7 @@ contract(
     'read',
     'configure',
     'queue',
+    'notice',
     'report',
     'reportCheck',
     'routineGroup',
@@ -216,6 +217,13 @@ function startSession() {
           contract(typeof client.call === 'function' && /^mcp:(?:launch:)?[a-f0-9-]+$/.test(threadId));
           if (operation === 'report' || operation === 'reportCheck') {
             const result = yield* queueReport(
+              (name, args) => client.call(name, args, schemaUnknown),
+              request,
+            );
+            return console.log(JSON.stringify(result));
+          }
+          if (operation === 'notice') {
+            const result = yield* queueNotice(
               (name, args) => client.call(name, args, schemaUnknown),
               request,
             );

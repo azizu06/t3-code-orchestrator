@@ -32,6 +32,25 @@ WATCH_SECONDS = 20 * 60
 WATCH_FAST_SECONDS = 105
 
 
+def reused_recovery_mismatch(data, state, now):
+    lanes = {
+        lane
+        for history in (state.get("threads") or {}).values()
+        for lane in (history.get("recoverAfter") or {})
+    }
+    if not lanes:
+        return False
+    try:
+        parsed = quotas(data, now, hub=False)
+    except (KeyError, TypeError, ValueError):
+        return False
+    return any(
+        parsed[lane].reused and parsed[lane].refreshed is not None and parsed[lane].reason(lane, False) is None
+        for lane in lanes
+        if lane in parsed
+    )
+
+
 def failover_config_dir() -> Path:
     return config_dir() / "plan-failover"
 
@@ -144,6 +163,8 @@ def main(argv=None) -> int:
         ledger = st_dir / "state.json"
         state = json.loads(ledger.read_text()) if ledger.exists() else {}
         data = read_quotas()
+        if not args.dry_run and reused_recovery_mismatch(data, state, time.time()):
+            data = read_quotas("0s")
 
         def enabled(name):
             role_enabled = (

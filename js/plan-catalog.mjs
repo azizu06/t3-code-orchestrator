@@ -157,3 +157,51 @@ export function* queueReport(call, request) {
   }
   return { outcome: 'queued', messageId: reply.messageId, runId: reply.runId };
 }
+
+export function* queueNotice(call, request) {
+  const { threadId, operation, key, message } = request;
+  const { thread } = yield* call('t3_thread_read', {
+    threadId,
+    view: 'activity',
+    limit: 1,
+    runLimit: 1,
+  });
+  if (
+    !threadShape(thread) ||
+    thread.threadId !== threadId ||
+    thread.archived ||
+    thread.snoozed ||
+    thread.settled ||
+    thread.readOnly ||
+    thread.waitingForInput ||
+    thread.blockedOnThreadWait ||
+    thread.pendingBackgroundTasks?.some((task) => task.awaited)
+  ) {
+    return { outcome: 'deferred' };
+  }
+  if (
+    operation !== 'notice' ||
+    !/^[a-f0-9]{24}$/.test(key) ||
+    typeof message !== 'string' ||
+    !message.trim()
+  ) {
+    throw new Error('Invalid notice');
+  }
+  const reply = yield* call('t3_thread_send', {
+    threadId,
+    mode: 'queue',
+    message,
+    clientRequestId: key,
+  });
+  if (
+    reply?.threadId !== threadId ||
+    !['started', 'queued'].includes(reply.delivery) ||
+    typeof reply.messageId !== 'string' ||
+    !reply.messageId ||
+    typeof reply.runId !== 'string' ||
+    !reply.runId
+  ) {
+    throw new Error('Unconfirmed notice receipt');
+  }
+  return { outcome: 'queued', messageId: reply.messageId, runId: reply.runId };
+}
