@@ -1,16 +1,16 @@
 Output docs/assets/demo.gif
 
 Set Shell "bash"
-Set FontSize 24
-Set Width 720
-Set Height 400
-Set Padding 24
+Set FontSize 48
+Set Width 1440
+Set Height 800
+Set Padding 48
 Set WindowBar Rings
-Set WindowBarSize 44
-Set BorderRadius 12
+Set WindowBarSize 88
+Set BorderRadius 24
 Set Theme { "name": "plain", "background": "#141413", "foreground": "#ededea", "cursor": "#ff6a1f", "black": "#141413", "red": "#ff6a1f", "green": "#ededea", "yellow": "#ededea", "blue": "#ededea", "magenta": "#ededea", "cyan": "#ededea", "white": "#ededea", "brightBlack": "#97978f", "brightRed": "#ff6a1f", "brightGreen": "#ededea", "brightYellow": "#ededea", "brightBlue": "#ededea", "brightMagenta": "#ededea", "brightCyan": "#ededea", "brightWhite": "#ffffff" }
-Set TypingSpeed 35ms
-Set Framerate 20
+Set TypingSpeed 40ms
+Set Framerate 25
 
 Hide
 Type ". scripts/demo/shell.sh; PS1='$ '; clear"
