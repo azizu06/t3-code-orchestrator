@@ -68,7 +68,7 @@ Config lives in `~/.config/t3-orchestrator/`. The [configuration reference](docs
 
 - `hierarchy.json`: the sidebar group ID, the Hub and Second Mate thread IDs, and `managed_failover_roles`, the only roles that may be switched
 - `hub-deliver.json`: the Hub thread ID and time zone
-- `routine-group.json`: the project ID and group ID
+- `routine-group.json`: your project and group IDs
 
 To find IDs, read T3's database without writing to it:
 
