@@ -15,6 +15,7 @@ dependencies = []
 agent-dispatch = "t3_orchestrator.route_worker:main"
 agent-route = "t3_orchestrator.route:main"
 crew-batch = "t3_orchestrator.crew_batch:main"
+first-mate = "t3_orchestrator.first_mate:main"
 mate-message = "t3_orchestrator.mate_message:main"
 mate-recovery = "t3_orchestrator.crew_recovery:main"
 mate-status = "t3_orchestrator.mate_status:main"

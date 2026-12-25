@@ -26,9 +26,20 @@ class InstallTests(unittest.TestCase):
                 text=True,
                 check=True,
             )
-            self.assertIn("Linked 14 commands", done.stdout)
-            self.assertTrue((home / ".config/t3-orchestrator/hierarchy.json").is_file())
+            self.assertIn("Linked 15 commands", done.stdout)
+            self.assertFalse((home / ".config/t3-orchestrator/hierarchy.json").exists())
+            self.assertFalse((home / ".config/t3-orchestrator/first-mate.json").exists())
             self.assertTrue((home / ".config/t3-orchestrator/routing.json").is_file())
+
+            # first-mate demo works offline immediately after install
+            demo = subprocess.run(
+                [str(bin_dir / "first-mate"), "demo", "--json"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn('"final_state": "delivered"', demo.stdout)
 
             # agent-route works immediately from initialized example config
             routed = subprocess.run(
@@ -95,7 +106,7 @@ class InstallTests(unittest.TestCase):
                 text=True,
                 check=True,
             )
-            self.assertIn("Linked 14 commands", forced.stdout)
+            self.assertIn("Linked 15 commands", forced.stdout)
             self.assertTrue(existing.is_symlink())
 
 

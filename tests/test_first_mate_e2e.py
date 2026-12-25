@@ -497,7 +497,8 @@ class FirstMateE2ETests(unittest.TestCase):
             self.assertEqual(l2["action"], "reconciled_pending")
             self.assertEqual(len(t3.launch_log), launches_before + 1)  # Zero duplicate launch!
 
-            # 9. Healthy but un-ACKed worker alerts overdue-ack once and does not re-alert every cycle
+            # 9. Idle/settled un-ACKed worker alerts overdue-ack once and does not re-alert every cycle,
+            #    while an actively running owner is not alerted as late.
             ledger.create_task(
                 task_id="t11-noack",
                 owner_role="crew-noack",
@@ -515,11 +516,137 @@ class FirstMateE2ETests(unittest.TestCase):
                 ),
                 now=100.0,
             )
+            # While the owner/worker run is actively running, no false overdue-ack alert fires
             t3.simulate_run_result(noack_launch["threadId"], "running", started_at=100.0)
-            oa1 = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True, ack_timeout_secs=60), now=200.0)
+            oa_active = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True, ack_timeout_secs=60), now=200.0)
+            self.assertNotIn("overdue-ack:t11-noack", oa_active["alerts"])
+            # Once idle/completed without ACKing, overdue-ack fires once and stays silent on next cycle
+            t3.simulate_run_result(noack_launch["threadId"], "completed")
+            oa1 = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True, ack_timeout_secs=60), now=210.0)
             self.assertIn("overdue-ack:t11-noack", oa1["alerts"])
             oa2 = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True, ack_timeout_secs=60), now=260.0)
             self.assertNotIn("overdue-ack:t11-noack", oa2["alerts"])
+
+    def test_12_alert_text_cause_preserved_active_owner_and_grouping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger, t3, proj_id, roles = self.setup_fleet(tmp)
+
+            # Two assigned tasks on the same owner (backend): while backend's thread is running, zero alerts fire
+            for tid in ("t12-a", "t12-b"):
+                ledger.create_task(
+                    task_id=tid,
+                    owner_role="backend",
+                    parent_role="hub",
+                    level="second-mate",
+                    contract=contract(),
+                    now=100.0,
+                )
+                ledger.bind_thread(tid, thread_id=roles["backend"], now=100.0)
+                ledger.record_envelope(
+                    build_envelope(
+                        sender="hub", target="backend", sender_level=0, target_level=1,
+                        kind="TASK", task_id=tid, body="work",
+                    ),
+                    now=100.0,
+                )
+            t3.simulate_run_result(roles["backend"], "running", started_at=100.0)
+            w_running = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True, ack_timeout_secs=60), now=800.0)
+            self.assertEqual(w_running["alerts"], [])
+
+            # Once backend settles without ACKing either task, BOTH consolidate into ONE hub wake
+            # whose message names event, task, owner, and age for each task.
+            t3.simulate_run_result(roles["backend"], "completed")
+            hub_msgs_before = len(t3.threads[roles["hub"]].messages)
+            w_idle = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True, ack_timeout_secs=60), now=820.0)
+            self.assertEqual(len(w_idle["alerts"]), 2)
+            self.assertEqual(len(t3.threads[roles["hub"]].messages), hub_msgs_before + 1)
+            msg = t3.threads[roles["hub"]].messages[-1]["text"]
+            self.assertIn("event=overdue_ack", msg)
+            self.assertIn("task=t12-a", msg)
+            self.assertIn("task=t12-b", msg)
+            self.assertIn("owner=backend", msg)
+            self.assertIn("age=12m", msg)
+
+            # Clearing an incident preserves its cause even after the same key recurs later
+            ledger.clear_incident("overdue-ack:t12-a", now=900.0)
+            ledger.record_incident(
+                "overdue-ack:t12-a",
+                kind="overdue_ack",
+                detail="event=overdue_ack task=t12-a owner=backend age=20m: recurrence",
+                task_id="t12-a",
+                now=1000.0,
+            )
+            history = ledger.list_incidents(include_cleared=True)
+            matching = [i for i in history if i["incident_key"] == "overdue-ack:t12-a"]
+            self.assertEqual(len(matching), 2)
+            self.assertTrue(any(i["cleared_at"] == 900.0 for i in matching))
+            self.assertTrue(any(i["cleared_at"] is None for i in matching))
+
+            # Pre-upgrade cleared incidents in `incidents` migrate into `incident_history` on open
+            with ledger._write_tx() as conn:
+                conn.execute(
+                    """INSERT OR REPLACE INTO incidents (
+                        incident_key, task_id, kind, detail, first_seen, last_seen, notified_at, cleared_at
+                    ) VALUES (?,?,?,?,?,?,?,?)""",
+                    ("legacy-inc:t12-a", "t12-a", "overdue_ack", "legacy cleared cause", 10.0, 20.0, 20.0, 30.0),
+                )
+            reopened = TaskLedger(Path(tmp))
+            reopened.record_incident("legacy-inc:t12-a", kind="overdue_ack", detail="new recurrence", task_id="t12-a", now=40.0)
+            legacy_rows = [i for i in reopened.list_incidents(include_cleared=True) if i["incident_key"] == "legacy-inc:t12-a"]
+            self.assertEqual(len(legacy_rows), 2)
+            self.assertTrue(any(i["cleared_at"] == 30.0 and i["detail"] == "legacy cleared cause" for i in legacy_rows))
+
+            # Interrupted wake insert leaves incident unnotified so retry still emits the wake
+            orig_enqueue = ledger.enqueue_wake
+
+            def fail_once(**kwargs):
+                ledger.enqueue_wake = orig_enqueue
+                raise RuntimeError("simulated crash before wake insert")
+
+            ledger.enqueue_wake = fail_once
+            with self.assertRaises(RuntimeError):
+                watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True, ack_timeout_secs=60), now=1010.0)
+            # Retry succeeds and emits the wake!
+            w_retry = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True, ack_timeout_secs=60), now=1020.0)
+            self.assertIn("overdue-ack:t12-a", w_retry["alerts"])
+            self.assertTrue(len(w_retry["wakes"]["sent"]) >= 1)
+
+            # Two tasks on the same owner awaiting approval consolidate into ONE hub wake
+            a1_tid = t3.launch_thread({"projectId": proj_id, "title": "appr-a", "message": "go"})["threadId"]
+            a2_tid = t3.launch_thread({"projectId": proj_id, "title": "appr-b", "message": "go"})["threadId"]
+            for tid, th_id in (("t12-ap1", a1_tid), ("t12-ap2", a2_tid)):
+                ledger.create_task(
+                    task_id=tid,
+                    owner_role="backend",
+                    parent_role="hub",
+                    level="second-mate",
+                    contract=contract(),
+                    now=1100.0,
+                )
+                ledger.bind_thread(tid, thread_id=th_id, now=1100.0)
+                ledger.record_envelope(
+                    build_envelope(
+                        sender="hub", target="backend", sender_level=0, target_level=1,
+                        kind="TASK", task_id=tid, body="work",
+                    ),
+                    now=1100.0,
+                )
+                ledger.record_envelope(
+                    build_envelope(
+                        sender="backend", target="hub", sender_level=1, target_level=0,
+                        kind="ACK", task_id=tid, body="on it",
+                    ),
+                    now=1100.0,
+                )
+                t3.simulate_approval(th_id, f"ap-{tid}", f"Approve {tid}?")
+            hub_before_ap = len(t3.threads[roles["hub"]].messages)
+            w_ap = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True), now=1200.0)
+            self.assertEqual(len(w_ap["alerts"]), 2)
+            self.assertEqual(len(t3.threads[roles["hub"]].messages), hub_before_ap + 1)
+            ap_msg = t3.threads[roles["hub"]].messages[-1]["text"]
+            self.assertIn("event=human_approval", ap_msg)
+            self.assertIn("task=t12-ap1", ap_msg)
+            self.assertIn("task=t12-ap2", ap_msg)
 
 
 if __name__ == "__main__":

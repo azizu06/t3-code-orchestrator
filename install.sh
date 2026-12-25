@@ -48,6 +48,9 @@ copied=0
 for sample in "$REPO_DIR"/examples/config/*.json; do
   [ -f "$sample" ] || continue
   name=$(basename "$sample")
+  case "$name" in
+    first-mate.json|hierarchy.json) continue ;;
+  esac
   if [ ! -e "$CFG_DIR/$name" ]; then
     cp "$sample" "$CFG_DIR/$name"
     copied=$((copied + 1))

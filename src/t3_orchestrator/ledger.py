@@ -138,6 +138,20 @@ CREATE TABLE IF NOT EXISTS incidents (
     notified_at REAL,
     cleared_at REAL
 );
+
+CREATE TABLE IF NOT EXISTS incident_history (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    incident_key TEXT NOT NULL,
+    task_id TEXT,
+    kind TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    first_seen REAL NOT NULL,
+    last_seen REAL NOT NULL,
+    notified_at REAL,
+    cleared_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_incident_history_seen
+    ON incident_history(last_seen DESC);
 """
 
 
@@ -209,6 +223,18 @@ class TaskLedger:
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
             if "ask_path_json" not in cols:
                 conn.execute("ALTER TABLE tasks ADD COLUMN ask_path_json TEXT NOT NULL DEFAULT '[]'")
+            conn.execute(
+                """INSERT INTO incident_history (
+                    incident_key, task_id, kind, detail, first_seen, last_seen, notified_at, cleared_at
+                )
+                SELECT i.incident_key, i.task_id, i.kind, i.detail, i.first_seen, i.last_seen, i.notified_at, i.cleared_at
+                FROM incidents i
+                WHERE i.cleared_at IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM incident_history h
+                      WHERE h.incident_key = i.incident_key AND h.cleared_at = i.cleared_at
+                  )"""
+            )
             conn.execute(
                 "INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('version', ?)",
                 (str(SCHEMA_VERSION),),
@@ -461,9 +487,15 @@ class TaskLedger:
         message: str,
         workspace_strategy: dict[str, Any] | None = None,
         delegated_from: dict[str, Any] | None = None,
+        runtime_mode: str = "approval-required",
         now: float | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Validate contract and depth, reserve initial launch attempt, and return (attempt, launch_payload)."""
+        valid_runtime_modes = ("approval-required", "auto-accept-edits", "auto", "full-access")
+        if runtime_mode not in valid_runtime_modes:
+            raise LedgerError(
+                f"invalid runtime_mode {runtime_mode!r}; expected one of {', '.join(valid_runtime_modes)}"
+            )
         task = self.get_task(task_id)
         if task is None:
             raise LedgerError(f"unknown task {task_id!r}")
@@ -480,7 +512,7 @@ class TaskLedger:
             "projectId": project_id,
             "title": f"{task['owner_role']} · {task_id}",
             "modelSelection": dict(model_selection),
-            "runtimeMode": "full-access",
+            "runtimeMode": runtime_mode,
             "message": message,
             "clientRequestId": attempt["request_id"],
             "_meta": {
@@ -1009,6 +1041,27 @@ class TaskLedger:
     def clear_incident(self, incident_key: str, *, now: float | None = None) -> None:
         stamp = time.time() if now is None else now
         with self._write_tx() as conn:
+            row = conn.execute(
+                "SELECT * FROM incidents WHERE incident_key=? AND cleared_at IS NULL",
+                (incident_key,),
+            ).fetchone()
+            if row is None:
+                return
+            conn.execute(
+                """INSERT INTO incident_history (
+                    incident_key, task_id, kind, detail, first_seen, last_seen, notified_at, cleared_at
+                ) VALUES (?,?,?,?,?,?,?,?)""",
+                (
+                    row["incident_key"],
+                    row["task_id"],
+                    row["kind"],
+                    row["detail"],
+                    row["first_seen"],
+                    row["last_seen"],
+                    row["notified_at"],
+                    stamp,
+                ),
+            )
             conn.execute(
                 "UPDATE incidents SET cleared_at=? WHERE incident_key=? AND cleared_at IS NULL",
                 (stamp, incident_key),
@@ -1019,4 +1072,28 @@ class TaskLedger:
             rows = conn.execute(
                 "SELECT * FROM incidents WHERE cleared_at IS NULL ORDER BY first_seen ASC"
             ).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_incidents(
+        self, *, include_cleared: bool = True, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        with closing(self._connect()) as conn:
+            if include_cleared:
+                rows = conn.execute(
+                    """SELECT incident_key, task_id, kind, detail, first_seen, last_seen, notified_at, cleared_at
+                       FROM (
+                           SELECT incident_key, task_id, kind, detail, first_seen, last_seen, notified_at, cleared_at
+                           FROM incidents WHERE cleared_at IS NULL
+                           UNION ALL
+                           SELECT incident_key, task_id, kind, detail, first_seen, last_seen, notified_at, cleared_at
+                           FROM incident_history
+                       )
+                       ORDER BY last_seen DESC LIMIT ?""",
+                    (int(limit),),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM incidents WHERE cleared_at IS NULL ORDER BY first_seen ASC LIMIT ?",
+                    (int(limit),),
+                ).fetchall()
             return [dict(r) for r in rows]

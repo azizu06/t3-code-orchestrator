@@ -39,11 +39,11 @@ export const REQUIRED_TOOLS = [
   't3_thread_list',
   't3_thread_wait',
   't3_thread_configure',
-  't3_thread_group',
   't3_thread_organize',
   't3_thread_interrupt',
   't3_pending_request',
 ];
+export const OPTIONAL_TOOLS = ['t3_thread_group'];
 const SCOPES = [
   'orchestration:read',
   'orchestration:operate',
@@ -414,6 +414,7 @@ export async function gate(session, cred) {
     serverVersion: envRead?.serverVersion ?? version,
     environmentId,
     tools: [...names].sort(),
+    threadGroups: names.has('t3_thread_group'),
   };
 }
 
@@ -554,6 +555,7 @@ async function verbStatus(flags) {
     environmentId: g.environmentId,
     serverVersion: g.serverVersion,
     toolCount: g.tools.length,
+    threadGroups: g.threadGroups,
     ...(cred.warning ? { credentialWarning: cred.warning } : {}),
   };
 }
@@ -587,16 +589,36 @@ async function verbProjectEnsure(flags) {
 
 async function verbThreads(flags) {
   const { session } = await verifiedSession(flags);
-  const args = { allProjects: true, limit: Number(flags.limit || 50) };
+  const explicitLimit = flags.limit !== undefined ? Number(flags.limit) : null;
+  const maxTotal = explicitLimit && Number.isFinite(explicitLimit) && explicitLimit > 0 ? explicitLimit : 500;
+  const baseArgs = { allProjects: true };
   if (typeof flags.project === 'string') {
-    delete args.allProjects;
-    args.projectId = flags.project;
+    delete baseArgs.allProjects;
+    baseArgs.projectId = flags.project;
   }
   if (typeof flags['client-request-id'] === 'string') {
-    args.clientRequestId = flags['client-request-id'];
+    baseArgs.clientRequestId = flags['client-request-id'];
   }
-  const listed = await session.call('t3_thread_list', args);
-  return { ok: true, threads: listed?.threads ?? [], nextCursor: listed?.nextCursor ?? null };
+  const all = [];
+  const seenCursors = new Set();
+  let cursor = null;
+  let nextCursor = null;
+  for (let page = 0; page < 20; page += 1) {
+    const remaining = maxTotal - all.length;
+    if (remaining <= 0) break;
+    const args = { ...baseArgs, limit: Math.min(50, remaining) };
+    if (cursor) args.cursor = cursor;
+    const listed = await session.call('t3_thread_list', args);
+    const batch = Array.isArray(listed?.threads) ? listed.threads : [];
+    all.push(...batch);
+    nextCursor = listed?.nextCursor ?? null;
+    if (!nextCursor || all.length >= maxTotal || seenCursors.has(nextCursor) || batch.length === 0) {
+      break;
+    }
+    seenCursors.add(nextCursor);
+    cursor = nextCursor;
+  }
+  return { ok: true, threads: all.slice(0, maxTotal), nextCursor };
 }
 
 function validateLaunchPayload(payload, flags) {

@@ -69,6 +69,7 @@ class HubDeliverTests(unittest.TestCase):
             os.environ,
             {
                 "HOME": str(self.home),
+                "T3CODE_HOME": str(self.home / ".t3"),
                 "T3_HUB_DELIVER_STATE": str(self.state),
                 "T3_HUB_DELIVER_CONFIG": str(self.cfg),
                 "T3_HUB_DELIVER_INBOX": str(self.inbox),
