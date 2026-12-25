@@ -52,6 +52,13 @@ PLANS = dict(DEFAULT_PLANS)
 PROVIDER = {plan.instance: lane for lane, plan in PLANS.items()}
 DRIVERS = {plan.instance: plan.instance for plan in PLANS.values()}
 DRIVERS["acpRegistry_devin"] = "acpRegistry"
+EFFORT_OPTION = {
+    "claude": "effort",
+    "devin": "thought_level",
+    "codex": "reasoningEffort",
+    "agy": "thought_level",
+    "grok": "reasoning_effort",
+}
 HUB_ORDER = ("claude", "devin", "codex", "agy", "grok")
 MATE_ORDER = ("devin", "claude", "codex", "agy", "grok")
 
@@ -65,6 +72,7 @@ class Quota:
     signed_out: bool = False
     refreshed: float | None = None
     hard_exhaustion: bool = False
+    ended: bool = False
 
     def blocked_reset(self, lane, hub):
         if self.reason(lane, hub) is None:
@@ -75,6 +83,8 @@ class Quota:
         return max(blockers) if blockers else self.reset
 
     def reason(self, lane, hub):
+        if self.ended:
+            return "plan ended"
         if self.signed_out:
             return "signed out"
         if self.percent is None:
@@ -128,12 +138,15 @@ def model_rows(availability, lane, model):
                 yield row
 
 
-def quotas(payload, now, hub=False, selection=None):
+def quotas(payload, now, hub=False, selection=None, ended=()):
     if not isinstance(payload.get("providers"), list):
         raise ValueError("quota-axi returned an unexpected format")
     generated = timestamp(payload.get("generatedAt"))
     result = {lane: Quota() for lane in PLANS}
     for lane, plan in PLANS.items():
+        if lane in ended:
+            result[lane] = Quota(ended=True)
+            continue
         rows = [row for row in payload["providers"] if row.get("provider") == lane]
         if len(rows) != 1:
             continue

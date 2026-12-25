@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 from typing import Any
 
-from t3_orchestrator import scheduler
+from t3_orchestrator import live_work, scheduler
 from t3_orchestrator.first_mate_config import (
     ROLES_SOURCE_DIR,
     _safe_load_hierarchy,
@@ -13,8 +14,24 @@ from t3_orchestrator.first_mate_config import (
     load_first_mate_config,
     off_switch_path,
 )
+from t3_orchestrator.first_mate_doctor import _describe_roles, _unroutable_roles
 from t3_orchestrator.ledger import TaskLedger, default_ledger_root
 from t3_orchestrator.t3_client import McpT3Client, T3Client, T3Error
+
+
+def _live_work() -> tuple[dict[str, Any] | None, str]:
+    try:
+        live = live_work.read()
+        return live, "" if live else "no local T3 database"
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error) as exc:
+        return None, f"local T3 database unreadable ({type(exc).__name__})"
+
+
+def _print_live(rows: list[dict[str, Any]]) -> None:
+    for row in rows:
+        kind = f"crew of {row['role']}" if row["crew"] else row["role"]
+        error = f" error={row['error']}" if row["error"] else ""
+        print(f"  - {row['title']} [{row['run_status']}] {kind} model={row['model'] or '-'}{error}")
 
 
 def _reconcile_live_threads(
@@ -180,6 +197,14 @@ def cmd_status(args: argparse.Namespace, client: T3Client | None = None) -> int:
     ]
     failed = [t for t in tasks if t["state"] in ("failed", "blocked")]
     running = [t for t in tasks if t["state"] in ("pending", "assigned", "active", "reported")]
+    live, live_gap = _live_work()
+    bound = {t["thread_id"] for t in tasks if t.get("thread_id")}
+    threads: dict[str, list[dict[str, Any]]] = {"waiting": [], "running": [], "failed": []}
+    for row in live["threads"] if live else []:
+        if row["thread_id"] not in bound:
+            threads[row["state"]].append(row)
+    parallel = live_work.parallelism(tasks, live)
+    unroutable = _unroutable_roles()
 
     opt_ins = cfg.get("opt_ins") or {}
     enabled_opt_ins = [k for k, v in opt_ins.items() if v is True]
@@ -205,6 +230,10 @@ def cmd_status(args: argparse.Namespace, client: T3Client | None = None) -> int:
         "waiting_on_person": waiting_person,
         "running": running,
         "failed_or_blocked": failed,
+        "threads": threads,
+        "threads_unread": live_gap,
+        "parallelism": parallel,
+        "failover_unroutable": unroutable,
         "pending_wakes": len(wakes),
         "open_incidents": len(incidents),
         "live": live_map,
@@ -215,25 +244,37 @@ def cmd_status(args: argparse.Namespace, client: T3Client | None = None) -> int:
 
     sched_label = f"{sched['backend']} ({'loaded' if sched['loaded'] else 'installed'})" if sched["installed"] else "not installed"
     print(f"First Mate Status | T3: {t3_state} | Automation: {status_flag} | Schedule: {sched_label} | Wakes: {len(wakes)} | Incidents: {len(incidents)}")
+    detail = f" ({parallel['detail']})" if parallel["detail"] else ""
+    print(
+        f"Parallelism: {parallel['running_crew']} Crew Mates running | {len(parallel['ready'])} ready, not dispatched"
+        f" | limited by: {parallel['limiting_factor']}{detail}"
+    )
+    if unroutable:
+        print(f"Failover cannot route: {_describe_roles(unroutable)}")
+    if live_gap:
+        print(f"T3 threads outside the ledger: not shown, {live_gap}")
     print("")
-    print(f"Waiting on person ({len(waiting_person)}):")
-    if not waiting_person:
+    print(f"Waiting on person ({len(waiting_person) + len(threads['waiting'])}):")
+    if not waiting_person and not threads["waiting"]:
         print("  none")
     for t in waiting_person:
         print(f"  - {t['task_id']} [{t['state']}] owner={t['owner_role']}: {t['contract']['goal']}")
-    print(f"\nIn flight ({len(running)}):")
-    if not running:
+    _print_live(threads["waiting"])
+    print(f"\nIn flight ({len(running) + len(threads['running'])}):")
+    if not running and not threads["running"]:
         print("  none")
     for t in running:
         live = live_map.get(t["task_id"], {})
         model = live.get("model") or t.get("model") or "-"
         print(f"  - {t['task_id']} [{t['state']}] owner={t['owner_role']} model={model}")
-    print(f"\nFailed / Blocked ({len(failed)}):")
-    if not failed:
+    _print_live(threads["running"])
+    print(f"\nFailed / Blocked ({len(failed) + len(threads['failed'])}):")
+    if not failed and not threads["failed"]:
         print("  none")
     for t in failed:
         print(
             f"  - {t['task_id']} [{t['state']}] attempts={t['attempts']}/{t['max_retries']}"
             f" error={t.get('last_error_class') or '-'}"
         )
+    _print_live(threads["failed"])
     return 0

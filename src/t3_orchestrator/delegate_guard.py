@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from t3_orchestrator import plan_failover
+from t3_orchestrator import hub_guard, plan_failover
 from t3_orchestrator.config import config_dir, state_dir, t3_db_path
 from t3_orchestrator.provider_cli import quota_command
 from t3_orchestrator.shell_scan import shell_commands
@@ -37,6 +37,8 @@ DEFAULT_POLICY = {
     "floors": {"grok": 40, "claude": 20},
     "excluded_native_models": {"claudeAgent": ["fable"]},
     "min_runway_seconds": 900,
+    "hub_budget": {"warn": 5, "block": 12},
+    "max_sleep_seconds": 600,
 }
 
 
@@ -391,13 +393,59 @@ def hook(event, scanner=shell_commands, *, codex_session_fallback=True, cfg_dir:
     return {"hookSpecificOutput": output} if blocks or notes else None
 
 
+def hub_hook(event, *, codex_session_fallback=False, cfg_dir: Path | None = None):
+    """Apply the Hub dispatch budget and the sleep limit; unreadable state never blocks a call."""
+    try:
+        cfg = cfg_dir or guard_config_dir()
+        name = event.get("tool_name", event.get("toolName"))
+        if (cfg / "disabled").exists() or not isinstance(name, str):
+            return None
+        caller = os.environ.get("T3CODE_THREAD_ID")
+        if not caller and codex_session_fallback:
+            caller = codex_caller(event.get("session_id"))
+        args = object_arg(event.get("tool_input", event.get("toolInput"))) or {}
+        blocks, notes = hub_guard.check(
+            name, args, caller, load_policy(), guard_state_dir(), nested=bool(event.get("agent_id"))
+        )
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error):
+        return None
+    if not blocks and not notes:
+        return None
+    if (cfg / "advisory").exists():
+        blocks, notes = [], blocks + notes
+    record("hub-guard", "deny" if blocks else "advisory")
+    output = {"hookEventName": "PreToolUse"}
+    if blocks:
+        output.update(permissionDecision="deny", permissionDecisionReason="[T3 hub guard] " + "; ".join(blocks))
+    else:
+        output["additionalContext"] = "[T3 hub guard] " + "; ".join(notes)
+    return {"hookSpecificOutput": output}
+
+
+def hub_override(reason) -> int:
+    try:
+        state = hub_guard.grant_override(
+            reason, load_policy(), guard_state_dir(), os.environ.get("T3CODE_THREAD_ID")
+        )
+    except (OSError, ValueError, KeyError, sqlite3.Error) as error:
+        print(f"override refused: {error}", file=sys.stderr)
+        return 1
+    print(f"override logged; {state['extra']} extra hands-on calls until the next user message")
+    return 0
+
+
 def main() -> int:
+    if sys.argv[1:2] == ["--hub-override"]:
+        return hub_override(" ".join(sys.argv[2:]))
     try:
         event = json.load(sys.stdin)
         if not isinstance(event, dict):
             return 0
         codex_mode = "--codex" in sys.argv[1:]
-        result = hook(event, shell_commands, codex_session_fallback=codex_mode)
+        if "--hub-guard" in sys.argv[1:]:
+            result = hub_hook(event, codex_session_fallback=codex_mode)
+        else:
+            result = hook(event, shell_commands, codex_session_fallback=codex_mode)
         if result:
             print(json.dumps(result))
     except (OSError, ValueError, TypeError, AttributeError):

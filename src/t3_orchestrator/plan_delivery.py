@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 
 from t3_orchestrator.config import JS_DIR, t3_db_path, t3_home
+from t3_orchestrator.plan_choice import lane_selection
 from t3_orchestrator.plan_quota import DRIVERS, PLANS, parse_result, timestamp
 
 
@@ -127,8 +128,8 @@ class T3:
             dict(driver=DRIVERS[PLANS[lane].instance], selection=PLANS[lane].selection(hub))
             for hub, lane in keys
         ]
-        for snapshot in snapshots.values():
-            selection = snapshot["selection"]
+        for name, snapshot in snapshots.items():
+            selection = lane_selection(name, snapshot["selection"])
             targets.append(dict(driver=DRIVERS.get(selection["instanceId"]), selection=selection))
         flags = self.call(ids["hub"], "catalog", targets=targets)["allowed"]
         if not isinstance(flags, list) or len(flags) != len(targets) or any(type(f) is not bool for f in flags):

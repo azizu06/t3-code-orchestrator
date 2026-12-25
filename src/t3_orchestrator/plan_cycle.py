@@ -14,6 +14,7 @@ from t3_orchestrator.plan_choice import (
     current_lane,
     failed_plan_recovered,
     fingerprint,
+    lane_selection,
     may_start_turn,
     observe,
     quota_failure,
@@ -67,7 +68,10 @@ def run_cycle(t3, ids, enabled, plans_for, state, save, now, apply, still_enable
         return False
     counts = Counter(current_lane(snapshots[name]) for name in snapshots if name != "hub")
     for name in ids:
-        if name not in enabled or name not in snapshots:
+        if name not in enabled:
+            continue
+        if name not in snapshots:
+            state.setdefault("threads", {}).setdefault(name, {})["unroutable"] = "T3 read unavailable"
             continue
         if ownership.thread_switch_owner(ids[name], role=name) == "first-mate":
             print(f"{name}: owned by first-mate")
@@ -160,11 +164,19 @@ def run_cycle(t3, ids, enabled, plans_for, state, save, now, apply, still_enable
                     print(f"{name}: unavailable catalog targets {', '.join(excluded)}")
             else:
                 history.pop("catalogExcluded", None)
-            if not eligible[name] or (lane and not current[name] and not destination):
+            if destination is None and reason in ("current plan usable", "cooldown") and not blocked(snapshot):
+                if lane_selection(name, snapshot["selection"]) != snapshot["selection"]:
+                    destination, reason = lane, "lane options missing"
+            stuck = not eligible[name] or (lane and not current[name] and not destination)
+            if stuck or reason in ("no usable plan", "current provider unmanaged"):
+                history["unroutable"] = reason
+            else:
+                history.pop("unroutable", None)
+            if stuck:
                 print(f"{name}: T3 catalog blocks routing ({reason})")
                 errors = True
                 continue
-            if destination and destination != lane:
+            if destination and (destination != lane or reason == "lane options missing"):
                 target = PLANS[destination].selection(name == "hub")
                 old = snapshot["selection"]
                 key = event_key(name, now, fingerprint(old), fingerprint(target))

@@ -8,9 +8,9 @@ from pathlib import Path
 import subprocess
 import time
 
-from t3_orchestrator import routine_host
+from t3_orchestrator import ownership, route, routine_host
 from t3_orchestrator.config import config_dir, is_paused, load_hierarchy, state_dir
-from t3_orchestrator.plan_choice import choose, observe
+from t3_orchestrator.plan_choice import choose, lane_selection, observe, quota_failure
 from t3_orchestrator.plan_cycle import run_cycle
 from t3_orchestrator.plan_delivery import T3, reserve_delivery, save_state, started_messages
 from t3_orchestrator.plan_quota import COOLDOWN, PLANS, parse_result, Quota, quotas, read_quotas
@@ -20,11 +20,16 @@ __all__ = [
     "PLANS",
     "Quota",
     "choose",
+    "lane_selection",
     "observe",
     "parse_result",
+    "quota_failure",
     "reserve_delivery",
     "started_messages",
 ]
+
+WATCH_SECONDS = 20 * 60
+WATCH_FAST_SECONDS = 105
 
 
 def failover_config_dir() -> Path:
@@ -64,6 +69,27 @@ def routines_active(pause_file: Path | str | None = None) -> bool:
     if pause_file is None:
         pause_file = load_settings().get("pause_file")
     return not is_paused(pause_file)
+
+
+def unroutable_roles():
+    """Return {role: reason} for each role that enabled plan failover cannot move right now."""
+    flags = failover_config_dir()
+    if (flags / "disabled").exists():
+        return {}
+    ledger = failover_state_dir() / "state.json"
+    threads = json.loads(ledger.read_text(encoding="utf-8")).get("threads", {}) if ledger.is_file() else {}
+    ids, _, managed = load_hierarchy()
+    result = {}
+    for name, thread in ids.items():
+        if not (flags / ("enable-hub" if name == "hub" else "enable-mates")).is_file():
+            continue
+        if name not in managed:
+            result[name] = "not in managed_failover_roles"
+        elif ownership.thread_switch_owner(thread, role=name) != "first-mate":
+            reason = threads.get(name, {}).get("unroutable")
+            if reason:
+                result[name] = reason
+    return result
 
 
 def main(argv=None) -> int:
@@ -128,13 +154,14 @@ def main(argv=None) -> int:
             return role_enabled and not (cfg_dir / "disabled").exists() and routine_host.active() and routines_active()
 
         controller = T3()
-        deadline = time.monotonic() + 105
+        ended = route.ended_providers()
+        started = time.monotonic()
         while True:
             now = time.time()
             urgent = set()
 
             def plans_for(name, selection):
-                return quotas(data, now, hub=name == "hub", selection=selection)
+                return quotas(data, now, hub=name == "hub", selection=selection, ended=ended)
 
             result = run_cycle(
                 controller,
@@ -148,9 +175,10 @@ def main(argv=None) -> int:
                 enabled,
                 urgent,
             )
-            if not (args.watch_active and not args.dry_run and urgent and time.monotonic() < deadline and enabled("report")):
+            watched = time.monotonic() - started
+            if not (args.watch_active and not args.dry_run and urgent and watched < WATCH_SECONDS and enabled("report")):
                 return 0 if result else 1
-            time.sleep(3)
+            time.sleep(3 if watched < WATCH_FAST_SECONDS else 15)
             data = read_quotas("30s")
 
 

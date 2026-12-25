@@ -5,7 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { supports, goalStatus, threadShape, maySwitch, queueReport } from './plan-catalog.mjs';
+import { supports, goalStatus, failureClass, threadShape, maySwitch, queueReport } from './plan-catalog.mjs';
 
 const [root] = process.argv.slice(2);
 const request = JSON.parse(readFileSync(0, 'utf8'));
@@ -108,8 +108,8 @@ for (const layer of [services, crypto, net, fetchHttp]) {
 const schemaUnknown = schema.m();
 const effect = schema.Dc;
 function* snapshot(client, threadId) {
-  const selection = (yield* client.call('t3_thread_configure', { threadId }, schemaUnknown))
-    .modelSelection;
+  const { modelSelection } = yield* client.call('t3_thread_configure', { threadId }, schemaUnknown);
+  const selection = modelSelection && { ...modelSelection, options: modelSelection.options ?? [] };
   const result = yield* client.call(
     't3_thread_read',
     {
@@ -143,12 +143,21 @@ function* snapshot(client, threadId) {
     readOnly: true,
   });
   let goal;
+  let failure;
   try {
     goal = goalStatus(db, threadId);
+    failure = failureClass(db, threadId, thread.latestRunId);
   } finally {
     db.close();
   }
-  return { thread, selection, latestRun, goalStatus: goal, error: errors.join('\n') };
+  return {
+    thread,
+    selection,
+    latestRun,
+    goalStatus: goal,
+    failureClass: failure,
+    error: errors.join('\n'),
+  };
 }
 
 function fingerprint(selection) {

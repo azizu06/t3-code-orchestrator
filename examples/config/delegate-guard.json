@@ -8,5 +8,10 @@
       "fable"
     ]
   },
-  "min_runway_seconds": 900
+  "min_runway_seconds": 900,
+  "hub_budget": {
+    "warn": 5,
+    "block": 12
+  },
+  "max_sleep_seconds": 600
 }

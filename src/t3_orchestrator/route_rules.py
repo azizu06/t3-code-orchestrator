@@ -1,6 +1,7 @@
 """Dispatch rule loading, validation, expiry and repair for agent-route."""
 from __future__ import annotations
 
+from datetime import date
 import json
 import os
 from pathlib import Path
@@ -40,6 +41,25 @@ def cap_top_effort(effort, cfg):
     return effort
 
 
+def expired(profile, today=None) -> bool:
+    """A profile's optional `expires` date is the last local day its plan may be picked."""
+    last = profile.get("expires")
+    return last is not None and (today or date.today()) > date.fromisoformat(last)
+
+
+def ended_providers(today=None) -> set:
+    """Return providers whose every dispatch profile has expired, or none when rules are unreadable."""
+    try:
+        rules = json.loads(rules_path().read_text(encoding="utf-8"))["rules"]
+        live = {}
+        for rule in rules:
+            for use in rule["use"] if isinstance(rule["use"], list) else [rule["use"]]:
+                live.setdefault(use.get("provider", use["harness"]), []).append(not expired(use, today))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
+    return {provider for provider, flags in live.items() if not any(flags)}
+
+
 def parse_rules(path: Path, cfg: dict):
     """Return {difficulty: {provider: profile}} from dispatch-rules.json, or raise ValueError."""
     try:
@@ -63,6 +83,7 @@ def parse_rules(path: Path, cfg: dict):
                 if not isinstance(profile["model"], str) or not profile["model"]:
                     raise ValueError(f"dispatch rules for {tier} name no model for {provider}")
                 effort_of(provider, profile, tier, cfg)
+                expired(profile)
     except (
         OSError,
         KeyError,

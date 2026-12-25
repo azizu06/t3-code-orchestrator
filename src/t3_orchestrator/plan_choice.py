@@ -3,12 +3,21 @@ from __future__ import annotations
 
 import re
 
-from t3_orchestrator.plan_quota import COOLDOWN, HUB_ORDER, MATE_ORDER, PLANS, PROVIDER, timestamp
+from t3_orchestrator.plan_quota import (
+    COOLDOWN,
+    EFFORT_OPTION,
+    HUB_ORDER,
+    MATE_ORDER,
+    PLANS,
+    PROVIDER,
+    timestamp,
+)
 
 IDLE = {"idle", "completed", "failed", "interrupted", "cancelled", "rolled_back"}
 LIMIT = re.compile(
     r"(?i)\b(?:usage limit (?:reached|exceeded)|(?:hit|reached|exceeded) (?:your |the )?"
-    r"(?:weekly |monthly |daily |session |plan |included )?(?:usage limit|quota)|"
+    r"(?:weekly |monthly |daily |session |plan |included |antigravity |gemini |claude |codex |devin |grok )?"
+    r"(?:usage limit|quota)|"
     r"(?:weekly |monthly |daily |session |plan |included )?quota (?:is )?(?:exhausted|exceeded|reached)|"
     r"quota[_ ]exhausted|insufficient_quota|usage_limit_reached|"
     r"out of (?:included |weekly |monthly )?(?:quota|credits|acus)|"
@@ -33,6 +42,20 @@ def same_target(actual, desired):
         type(options.get(item["id"])) is type(item["value"]) and options[item["id"]] == item["value"]
         for item in desired.get("options", [])
     )
+
+
+def lane_selection(name, selection):
+    """Fill in lane options for a non-hub thread on a lane model whose effort was never set."""
+    lane = PROVIDER.get(selection["instanceId"])
+    if name == "hub" or lane is None or selection["model"] != PLANS[lane].model:
+        return selection
+    present = selection.get("options") or []
+    keys = {row["id"] for row in present}
+    if EFFORT_OPTION[lane] in keys:
+        return selection
+    return {**selection, "options": present + [
+        row for row in PLANS[lane].selection(False)["options"] if row["id"] not in keys
+    ]}
 
 
 def blocked(snapshot, allow_active=False):
@@ -65,7 +88,7 @@ def quota_failure(snapshot):
         thread.get("status") in ("failed", "interrupted")
         and run.get("runId") == thread.get("latestRunId")
         and run.get("status") in ("failed", "interrupted")
-        and LIMIT.search(snapshot.get("error") or "")
+        and (snapshot.get("failureClass") == "usage_limit" or LIMIT.search(snapshot.get("error") or ""))
     ):
         return run["runId"], PROVIDER.get(run.get("providerInstanceId"))
     return None, None

@@ -11,7 +11,7 @@ import stat
 import sys
 from typing import Any
 
-from t3_orchestrator import ownership, scheduler
+from t3_orchestrator import ownership, plan_failover, scheduler
 from t3_orchestrator.config import JS_DIR, hierarchy_path
 from t3_orchestrator.first_mate_config import (
     ROLE_FILES,
@@ -208,6 +208,14 @@ def cmd_doctor(args: argparse.Namespace, client: T3Client | None = None) -> int:
         summary = ", ".join(f"{r}={o}" for r, o in owners.items())
         add("switch_ownership", "ok", summary)
 
+        stuck = _unroutable_roles()
+        add(
+            "failover_routes",
+            "warn" if stuck else "ok",
+            _describe_roles(stuck) if stuck else "Every role plan failover manages can be routed",
+            "Run: plan-failover --dry-run, then set a catalog model on each named thread" if stuck else "",
+        )
+
     if loaded_cfg and (loaded_cfg.get("opt_ins") or {}).get("hooks_enabled"):
         h_ok, h_detail, h_fix = _hook_registration_status()
         add("hooks", "ok" if h_ok else "warn", h_detail, h_fix)
@@ -256,3 +264,14 @@ def cmd_doctor(args: argparse.Namespace, client: T3Client | None = None) -> int:
             if c["fix"]:
                 print(f"       fix: {c['fix']}")
     return 0 if report["ok"] else 1
+
+
+def _unroutable_roles() -> dict[str, str]:
+    try:
+        return plan_failover.unroutable_roles()
+    except (OSError, ValueError, AttributeError) as exc:
+        return {"all roles": f"failover state unreadable ({type(exc).__name__})"}
+
+
+def _describe_roles(roles: dict[str, str]) -> str:
+    return ", ".join(f"{role} ({reason})" for role, reason in sorted(roles.items()))

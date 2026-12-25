@@ -21,10 +21,16 @@ from t3_orchestrator.route_rules import (
     cap_top_effort,
     dispatch_table,
     effort_of,
+    ended_providers,
+    expired,
     parse_rules,
     repair_rules,
     rules_path,
 )
+
+__all__ = [
+    "ended_providers",
+]
 
 ROUTE_RE = re.compile(
     r"^ROUTE v1 kind=(?P<kind>\S+) (?:difficulty=(?P<difficulty>\S+)|"
@@ -276,7 +282,9 @@ def pick(kind, ambiguity=None, blast=None, check=None, difficulty=None, cfg=None
         runway = row.get("runway") or {}
         floor = floor_spec.get("min_percent")
         reason = None
-        if percent is None:
+        if expired(profile):
+            reason = f"plan ended {profile['expires']}"
+        elif percent is None:
             reason = "quota unavailable or stale"
         elif floor is not None and percent < floor:
             reason = f"{percent}% left, needs {floor}%"
