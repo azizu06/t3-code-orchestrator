@@ -381,6 +381,72 @@ class FirstMateE2ETests(unittest.TestCase):
             with self.assertRaises(LedgerError):
                 ledger.deliver_task("t10", summary="All done")
 
+    def test_11_review_regressions_reconcile_pending_fresh_session_sanitization_and_question_binding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger, t3, proj_id, roles = self.setup_fleet(tmp)
+
+            # 1. Replacement preserves original runtimeMode and embeds full contract in worker message
+            wtid = self.spawn_worker(ledger, t3, proj_id, "t11-rep", retry_limit=2)
+            t3.threads[wtid].runtime_mode = "auto-accept-edits"
+            t3.threads[wtid].refuse_configure = True
+            t3.simulate_run_result(wtid, "failed", error="429 quota exceeded")
+            rep = recover_task(
+                ledger, t3, "t11-rep",
+                opts=RecoveryOptions(auto_plan_switch=True, auto_replace=True),
+                apply=True,
+                now=1000.0,
+            )
+            self.assertEqual(rep["action"], "replaced")
+            self.assertEqual(rep["runtime_mode"], "auto-accept-edits")
+            new_thread = t3.threads[rep["thread_id"]]
+            self.assertEqual(new_thread.runtime_mode, "auto-accept-edits")
+            self.assertIn("Allowed scope: src/, tests/", new_thread.messages[0]["text"])
+            self.assertIn("Effects: local | Delivery: pr", new_thread.messages[0]["text"])
+
+            # 2. Lost reply on final attempt reconciles instead of emitting false BLOCKED
+            wtid2 = self.spawn_worker(ledger, t3, proj_id, "t11-lost", retry_limit=1)
+            t3.simulate_run_result(wtid2, "failed", error="503 timeout")
+            t3.fail_after_next_send = True
+            r1 = recover_task(ledger, t3, "t11-lost", opts=RecoveryOptions(auto_continue=True), apply=True, now=1000.0)
+            self.assertEqual(r1["action"], "delivery_unconfirmed")
+            # Next cycle sees the message already landed in T3 -> reconciles without false BLOCKED
+            r2 = recover_task(ledger, t3, "t11-lost", opts=RecoveryOptions(auto_continue=True), apply=True, now=1010.0)
+            self.assertEqual(r2["action"], "reconciled_pending")
+            self.assertNotEqual(ledger.get_task("t11-lost")["state"], "blocked")
+
+            # 3. Fresh auth session (cleared sent_requests cache) still deduplicates via thread message receipt
+            w, _ = ledger.enqueue_wake(
+                target_role="hub", incident_key="fresh-sess-1", kind="worker_failed", payload={"detail": "boom"}
+            )
+            t3.fail_after_next_send = True
+            deliver_pending_wakes(ledger, t3, roles, now=1000.0)
+            t3.sent_requests.clear()  # Simulate brand new auth session on T3
+            sends_before = len(t3.send_log)
+            deliver_pending_wakes(ledger, t3, roles, now=1005.0)
+            self.assertEqual(len(t3.send_log), sends_before)  # Reconciled from thread messages, no duplicate!
+
+            # 4. Incident clears on healthy and re-alerts on a new run failure
+            wtid3 = self.spawn_worker(ledger, t3, proj_id, "t11-inc")
+            t3.simulate_run_result(wtid3, "failed", error="Bearer secret-tok-123 at /Users/someone/secret.py")
+            w1 = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True), now=1000.0)
+            self.assertEqual(len(w1["alerts"]), 1)
+            # Alert payload is sanitized
+            wake_payload = ledger.pending_wakes(target_role="backend")[-1]["payload"]["detail"]
+            self.assertNotIn("secret-tok-123", wake_payload)
+            self.assertNotIn("/Users/someone", wake_payload)
+            # Healthy clears the open worker incident
+            t3.simulate_run_result(wtid3, "running", started_at=1050.0)
+            watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True), now=1060.0)
+            self.assertEqual([i for i in ledger.open_incidents() if i["task_id"] == "t11-inc"], [])
+
+            # 5. Untracked request_id cannot answer/close a bound question
+            wtid4 = self.spawn_worker(ledger, t3, proj_id, "t11-q")
+            t3.simulate_question(wtid4, "req-real", "Proceed?")
+            watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=False), now=1000.0)
+            with self.assertRaises(LedgerError):
+                route_answer(ledger, t3, task_id="t11-q", answer="Yes", request_id="req-wrong", role_threads=roles)
+            self.assertEqual(ledger.get_task("t11-q")["state"], "question")
+
 
 if __name__ == "__main__":
     unittest.main()

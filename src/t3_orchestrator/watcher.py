@@ -7,7 +7,7 @@ import time
 from typing import Any
 
 from t3_orchestrator.config import is_paused
-from t3_orchestrator.ledger import TaskLedger
+from t3_orchestrator.ledger import LedgerError, TaskLedger
 from t3_orchestrator.protocol import build_envelope
 from t3_orchestrator.recovery import (
     PlanSelector,
@@ -15,6 +15,7 @@ from t3_orchestrator.recovery import (
     classify_worker_state,
     default_plan_selector,
     recover_task,
+    sanitize_alert_text,
 )
 from t3_orchestrator.t3_client import (
     T3Client,
@@ -38,12 +39,36 @@ class WatchOptions:
 
 def _format_wake_message(wake: dict[str, Any]) -> str:
     payload = wake["payload"]
+    marker = f"Wake-ID: {wake['wake_id']}"
     if isinstance(payload.get("message"), str) and payload["message"].strip():
-        return payload["message"]
+        body = payload["message"].strip()
+        return body if marker in body else f"{body}\n{marker}"
     kind = wake["kind"]
     task_id = wake.get("task_id") or "fleet"
-    detail = payload.get("detail") or payload.get("reason") or payload.get("question") or kind
-    return f"[watcher] {kind} [id={task_id}]: {detail}\nAck after handling: first-mate wake ack {wake['wake_id']}"
+    detail = sanitize_alert_text(
+        str(payload.get("detail") or payload.get("reason") or payload.get("question") or kind)
+    )
+    return (
+        f"[watcher] {kind} [id={task_id}]: {detail}\n"
+        f"{marker}\n"
+        f"Ack after handling: first-mate wake ack {wake['wake_id']}"
+    )
+
+
+def _wake_already_in_thread(
+    client: T3Client, thread_id: str, wake: dict[str, Any]
+) -> bool:
+    """Reconcile against T3's thread messages so retries across fresh auth sessions never duplicate."""
+    read = client.read_thread(thread_id, view="messages", limit=25, run_limit=2)
+    cid = wake["client_request_id"]
+    marker = f"Wake-ID: {wake['wake_id']}"
+    for msg in read.get("messages") or []:
+        if msg.get("clientRequestId") == cid:
+            return True
+        text = msg.get("text") or ""
+        if marker in text:
+            return True
+    return False
 
 
 def deliver_pending_wakes(
@@ -53,7 +78,7 @@ def deliver_pending_wakes(
     *,
     now: float | None = None,
 ) -> dict[str, Any]:
-    """Send unsent durable wakes using their persisted clientRequestId so retries never duplicate."""
+    """Send unsent durable wakes, reconciling thread receipts before retrying across sessions."""
     stamp = time.time() if now is None else now
     sent_ids: list[str] = []
     unconfirmed: list[str] = []
@@ -65,8 +90,12 @@ def deliver_pending_wakes(
         if not target_thread:
             skipped.append(wake["wake_id"])
             continue
-        text = _format_wake_message(wake)
         try:
+            if _wake_already_in_thread(client, target_thread, wake):
+                ledger.mark_wake_sent(wake["wake_id"], now=stamp)
+                sent_ids.append(wake["wake_id"])
+                continue
+            text = _format_wake_message(wake)
             client.send_message(
                 target_thread,
                 text,
@@ -74,7 +103,6 @@ def deliver_pending_wakes(
                 mode="queue",
             )
         except T3DeliveryUnconfirmedError:
-            # Leave sent_at NULL so next cycle retries with the EXACT same client_request_id.
             unconfirmed.append(wake["wake_id"])
             continue
         except T3UnreachableError:
@@ -94,7 +122,7 @@ def climb_question(
     escalate_to_hub: bool = True,
     now: float | None = None,
 ) -> dict[str, Any]:
-    """Record a worker question as ASK and climb it up to hub with the same task_id."""
+    """Record a worker question as ASK bound to request_id/thread_id and climb it up to hub."""
     stamp = time.time() if now is None else now
     task = ledger.get_task(task_id)
     if task is None:
@@ -103,7 +131,8 @@ def climb_question(
     parent = task["parent_role"]
     sender_level = int(task["depth"])
     parent_level = max(0, sender_level - 1)
-    q_body = f"{question}" + (f"\nRequest-ID: {request_id}" if request_id else "")
+    safe_q = sanitize_alert_text(question, max_len=500)
+    q_body = f"{safe_q}" + (f"\nRequest-ID: {request_id}" if request_id else "")
     env_up = build_envelope(
         sender=sender,
         target=parent,
@@ -125,9 +154,10 @@ def climb_question(
         kind="worker_question",
         payload={
             "task_id": task_id,
-            "question": question,
+            "question": safe_q,
             "request_id": request_id,
             "worker_thread_id": task.get("thread_id"),
+            "ask_path": ledger.get_task(task_id)["ask_path"],
             "message": env_up.message,
         },
         task_id=task_id,
@@ -156,9 +186,10 @@ def climb_question(
                 "task_id": task_id,
                 "owner": parent,
                 "worker": sender,
-                "question": question,
+                "question": safe_q,
                 "request_id": request_id,
                 "worker_thread_id": task.get("thread_id"),
+                "ask_path": ledger.get_task(task_id)["ask_path"],
                 "message": hub_env.message,
             },
             task_id=task_id,
@@ -166,6 +197,21 @@ def climb_question(
         )
         wakes.append(w_hub["wake_id"])
     return {"task_id": task_id, "wakes": wakes, "request_id": request_id}
+
+
+def _bound_question_binding(ledger: TaskLedger, task_id: str) -> tuple[str | None, str | None]:
+    """Return (bound_request_id, bound_thread_id) from the open question wake for task_id."""
+    for wake in reversed(ledger.pending_wakes()):
+        if wake.get("task_id") == task_id and wake.get("kind") == "worker_question":
+            payload = wake.get("payload") or {}
+            return payload.get("request_id"), payload.get("worker_thread_id")
+    for env in reversed(ledger.list_envelopes(task_id)):
+        if env.get("kind") == "ASK":
+            for line in (env.get("body") or "").splitlines():
+                if line.startswith("Request-ID: "):
+                    return line.split("Request-ID: ", 1)[1].strip(), None
+            break
+    return None, None
 
 
 def route_answer(
@@ -179,18 +225,41 @@ def route_answer(
     role_threads: dict[str, str] | None = None,
     now: float | None = None,
 ) -> dict[str, Any]:
-    """Route an ANSWER from First Mate down the exact path to the waiting worker."""
+    """Deliver an ANSWER to the exact bound worker/request first, then close the tracked ASK."""
     stamp = time.time() if now is None else now
     task = ledger.get_task(task_id)
     if task is None:
         raise ValueError(f"unknown task {task_id!r}")
+    if task["state"] not in ("question", "blocked"):
+        raise LedgerError(f"task {task_id!r} has no open question (state={task['state']!r})")
+
+    bound_req_id, bound_thread_id = _bound_question_binding(ledger, task_id)
+    if bound_req_id is not None:
+        if request_id is None:
+            request_id = bound_req_id
+        elif request_id != bound_req_id:
+            raise LedgerError(
+                f"request_id mismatch for {task_id!r}: open question is bound to {bound_req_id!r}, got {request_id!r}"
+            )
+    elif request_id is not None:
+        raise LedgerError(
+            f"untracked request_id {request_id!r}: task {task_id!r} has no open question bound to that request"
+        )
+
+    worker_thread = task.get("thread_id")
+    if bound_thread_id and worker_thread and bound_thread_id != worker_thread:
+        raise LedgerError(
+            f"worker thread mismatch for {task_id!r}: question bound to {bound_thread_id!r}, current is {worker_thread!r}"
+        )
+
     parent = task["parent_role"]
     owner = task["owner_role"]
     owner_level = int(task["depth"])
     parent_level = max(0, owner_level - 1)
-    delivered_legs: list[str] = []
+    ask_path = list(task.get("ask_path") or [])
 
-    if parent != "hub":
+    hops_to_send: list[tuple[Any, str | None]] = []
+    if len(ask_path) >= 2 and ask_path[-1] == [parent, "hub"]:
         env_hub_to_sm = build_envelope(
             sender="hub",
             target=parent,
@@ -203,15 +272,7 @@ def route_answer(
             revision=f"ans-hub-{request_id or int(stamp)}",
             strict_adjacent=(parent_level == 1),
         )
-        ledger.record_envelope(env_hub_to_sm, now=stamp)
-        if role_threads and parent in role_threads:
-            client.send_message(
-                role_threads[parent],
-                env_hub_to_sm.message,
-                client_request_id=env_hub_to_sm.client_request_id,
-                mode="auto",
-            )
-        delivered_legs.append(f"hub->{parent}")
+        hops_to_send.append((env_hub_to_sm, (role_threads or {}).get(parent)))
 
     env_to_worker = build_envelope(
         sender=parent,
@@ -221,13 +282,12 @@ def route_answer(
         kind="ANSWER",
         task_id=task_id,
         body=answer,
-        target_thread_id=task.get("thread_id"),
+        target_thread_id=worker_thread,
         revision=f"ans-worker-{request_id or int(stamp)}",
         strict_adjacent=(owner_level - parent_level == 1),
     )
-    ledger.record_envelope(env_to_worker, now=stamp)
 
-    worker_thread = task.get("thread_id")
+    # Confirm T3 delivery BEFORE closing the tracked ASK in the ledger.
     if worker_thread:
         if request_id:
             client.respond_request(
@@ -240,8 +300,36 @@ def route_answer(
                 client_request_id=env_to_worker.client_request_id,
                 mode="auto",
             )
+
+    delivered_legs: list[str] = []
+    for hop_env, hop_thread in hops_to_send:
+        if hop_thread:
+            client.send_message(
+                hop_thread,
+                hop_env.message,
+                client_request_id=hop_env.client_request_id,
+                mode="auto",
+            )
+        ledger.record_envelope(hop_env, now=stamp)
+        delivered_legs.append(f"{hop_env.sender}->{hop_env.target}")
+
+    ledger.record_envelope(env_to_worker, now=stamp)
     delivered_legs.append(f"{parent}->{owner}")
-    return {"task_id": task_id, "legs": delivered_legs, "worker_thread_id": worker_thread}
+    if request_id:
+        ledger.clear_incident(f"question:{task_id}:{request_id}", now=stamp)
+    return {
+        "task_id": task_id,
+        "legs": delivered_legs,
+        "worker_thread_id": worker_thread,
+        "request_id": request_id,
+    }
+
+
+def _clear_worker_incidents(ledger: TaskLedger, task_id: str, *, now: float) -> None:
+    prefix = f"worker:{task_id}:"
+    for inc in ledger.open_incidents():
+        if inc["incident_key"].startswith(prefix):
+            ledger.clear_incident(inc["incident_key"], now=now)
 
 
 def watch_cycle(
@@ -289,7 +377,6 @@ def watch_cycle(
         tid = task["task_id"]
         state = task["state"]
 
-        # 1. Overdue ACK check
         if state == "assigned" and stamp - float(task["last_event_at"]) >= opts.ack_timeout_secs:
             inc_key = f"overdue-ack:{tid}"
             _, should_notify = ledger.record_incident(
@@ -311,7 +398,6 @@ def watch_cycle(
                 ledger.mark_incident_notified(inc_key, now=stamp)
                 alerts.append(inc_key)
 
-        # 2. Reported DONE awaiting parent verification
         if state == "reported" and stamp - float(task["last_event_at"]) >= opts.review_reminder_secs:
             inc_key = f"verify-reported:{tid}"
             _, should_notify = ledger.record_incident(
@@ -353,7 +439,7 @@ def watch_cycle(
             stuck_after_secs=opts.stuck_after_secs,
         )
         if err_class == "healthy":
-            ledger.clear_incident(f"worker:{tid}", now=stamp)
+            _clear_worker_incidents(ledger, tid, now=stamp)
             continue
 
         if err_class == "waiting_human_question":
@@ -362,7 +448,11 @@ def watch_cycle(
             req_id = q0.get("requestId")
             inc_key = f"question:{tid}:{req_id or 'q'}"
             _, should_notify = ledger.record_incident(
-                inc_key, kind="worker_question", detail=detail, task_id=tid, now=stamp
+                inc_key,
+                kind="worker_question",
+                detail=sanitize_alert_text(detail),
+                task_id=tid,
+                now=stamp,
             )
             if should_notify:
                 climb_question(
@@ -381,7 +471,11 @@ def watch_cycle(
         if err_class == "waiting_human_approval":
             inc_key = f"approval:{tid}:{pending.get('approvalCount', 1)}"
             _, should_notify = ledger.record_incident(
-                inc_key, kind="human_approval", detail=detail, task_id=tid, now=stamp
+                inc_key,
+                kind="human_approval",
+                detail=sanitize_alert_text(detail),
+                task_id=tid,
+                now=stamp,
             )
             if should_notify:
                 ledger.enqueue_wake(
@@ -390,7 +484,7 @@ def watch_cycle(
                     kind="human_approval",
                     payload={
                         "task_id": tid,
-                        "detail": f"Task {tid} awaits human permission approval in T3 Code ({detail})",
+                        "detail": f"Task {tid} awaits human permission approval in T3 Code ({sanitize_alert_text(detail)})",
                     },
                     task_id=tid,
                     now=stamp,
@@ -400,7 +494,6 @@ def watch_cycle(
             actions.append({"task_id": tid, "action": "waiting_human_approval"})
             continue
 
-        # Actionable failure / quota / stuck / finished_unreported
         if not opts.report_only:
             res = recover_task(
                 ledger,
@@ -415,16 +508,18 @@ def watch_cycle(
             if res["action"] in ("escalated_blocked", "stop_unproven", "interrupt_unconfirmed"):
                 alerts.append(f"{res['action']}:{tid}")
         else:
-            inc_key = f"worker:{tid}:{err_class}"
+            run_id = (snapshot.get("thread") or {}).get("latestRunId") or "no-run"
+            inc_key = f"worker:{tid}:{err_class}:{run_id}"
+            safe_detail = sanitize_alert_text(detail)
             _, should_notify = ledger.record_incident(
-                inc_key, kind=err_class, detail=detail, task_id=tid, now=stamp
+                inc_key, kind=err_class, detail=safe_detail, task_id=tid, now=stamp
             )
             if should_notify:
                 ledger.enqueue_wake(
                     target_role=task["parent_role"],
                     incident_key=inc_key,
                     kind=f"worker_{err_class}",
-                    payload={"task_id": tid, "error_class": err_class, "detail": detail},
+                    payload={"task_id": tid, "error_class": err_class, "detail": safe_detail},
                     task_id=tid,
                     now=stamp,
                 )

@@ -6,7 +6,7 @@ import re
 import time
 from typing import Any, Callable, Optional
 
-from t3_orchestrator.contracts import validate_contract
+from t3_orchestrator.contracts import TaskContract, validate_contract
 from t3_orchestrator.ledger import TaskLedger
 from t3_orchestrator.protocol import build_envelope
 from t3_orchestrator.t3_client import (
@@ -28,6 +28,11 @@ CRASH_RE = re.compile(
     r"(sigkill|sigterm|sigsegv|killed|crashed|oom|out of memory|process exited unexpectedly|server restarted|interrupted|cancelled)",
     re.I,
 )
+SECRET_RE = re.compile(
+    r"(Bearer\s+[A-Za-z0-9._-]+|sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|token=[A-Za-z0-9._-]+)",
+    re.I,
+)
+ABS_PATH_RE = re.compile(r"/(?:Users|home|private|var|tmp|opt|etc)/[^\s\"'`,;)]+")
 TERMINAL_RUN_STATES = ("idle", "completed", "failed", "cancelled", "interrupted", "rolled_back")
 
 
@@ -41,6 +46,16 @@ class RecoveryOptions:
 
 
 PlanSelector = Callable[[dict[str, Any], list[dict[str, Any]]], Optional[dict[str, Any]]]
+
+
+def sanitize_alert_text(text: str, *, max_len: int = 240) -> str:
+    """Strip credentials, local absolute paths, and excessive raw provider error text."""
+    cleaned = SECRET_RE.sub("[redacted]", text or "")
+    cleaned = ABS_PATH_RE.sub("<path>", cleaned)
+    cleaned = " ".join(cleaned.split())
+    if len(cleaned) > max_len:
+        cleaned = cleaned[: max_len - 3] + "..."
+    return cleaned
 
 
 def default_plan_selector(
@@ -133,6 +148,36 @@ def classify_worker_state(
     return "healthy", ""
 
 
+def _format_full_contract_prompt(
+    task: dict[str, Any],
+    contract: TaskContract,
+    *,
+    attempt_no: int,
+    old_thread: str,
+    error_class: str,
+    detail: str,
+) -> str:
+    lines = [
+        f"Replacement worker for task {task['task_id']} (attempt {attempt_no} of {contract.retry_limit}).",
+        f"Prior thread {old_thread} stopped after {error_class}: {sanitize_alert_text(detail)}.",
+        "Preserve all existing commits and uncommitted changes in this workspace.",
+        f"Goal: {contract.goal}",
+        f"Allowed scope: {', '.join(contract.allowed_scope)}",
+        f"Effects: {contract.effects} | Delivery: {contract.delivery} | Retry limit: {contract.retry_limit}",
+        "Done when:",
+    ]
+    for check in contract.done_when:
+        lines.append(f"  - [{check.kind}] {check.value}")
+    if contract.approval_quote is not None:
+        lines.append("Approval quote:")
+        lines.append(contract.approval_quote.quote)
+        lines.append(f"Scope: {contract.approval_quote.scope}")
+        if contract.approval_quote.source_message_id:
+            lines.append(f"Source message: {contract.approval_quote.source_message_id}")
+    lines.append("Report DONE with an Evidence: line once all done_when checks pass.")
+    return "\n".join(lines)
+
+
 def _escalate_blocked(
     ledger: TaskLedger,
     task: dict[str, Any],
@@ -142,10 +187,12 @@ def _escalate_blocked(
     now: float,
 ) -> dict[str, Any]:
     task_id = task["task_id"]
+    safe_reason = sanitize_alert_text(reason)
+    workspace_ref = "preserved (worktree)" if task.get("worktree_path") else "preserved (project root)"
     body = (
-        f"Recovery stopped for {task_id}: {reason}\n"
-        f"Worktree preserved: {task.get('worktree_path') or 'none'}\n"
-        f"Attempts: {task['attempts']}/{task['max_retries']}\n"
+        f"Recovery stopped for {task_id}: {safe_reason}\n"
+        f"Workspace: {workspace_ref}\n"
+        f"Evidence ref: ledger task {task_id}, attempts {task['attempts']}/{task['max_retries']}\n"
         f"Recommendation: {recommendation}"
     )
     sender = task["owner_role"]
@@ -165,13 +212,17 @@ def _escalate_blocked(
     )
     ledger.record_envelope(env, now=now)
 
-    # Enqueue durable wake to parent, and also climb to hub if parent is a Second Mate.
     wakes = []
     w1, _ = ledger.enqueue_wake(
         target_role=target,
         incident_key=f"blocked:{task_id}:a{task['attempts']}",
         kind="task_blocked",
-        payload={"task_id": task_id, "reason": reason, "recommendation": recommendation, "message": env.message},
+        payload={
+            "task_id": task_id,
+            "reason": safe_reason,
+            "recommendation": recommendation,
+            "message": env.message,
+        },
         task_id=task_id,
         now=now,
     )
@@ -184,7 +235,7 @@ def _escalate_blocked(
             payload={
                 "task_id": task_id,
                 "owner": target,
-                "reason": reason,
+                "reason": safe_reason,
                 "recommendation": recommendation,
                 "message": f"[{target}] BLOCKED: [id={task_id}] {body}",
             },
@@ -195,7 +246,7 @@ def _escalate_blocked(
     return {
         "task_id": task_id,
         "action": "escalated_blocked",
-        "reason": reason,
+        "reason": safe_reason,
         "recommendation": recommendation,
         "wakes": wakes,
     }
@@ -204,7 +255,6 @@ def _escalate_blocked(
 def _prove_stopped_and_archive(
     client: T3Client, thread_id: str, *, wait_ms: int = 10000
 ) -> bool:
-    """Prove old run is stopped and thread is archived before replacing a worker."""
     snap = client.read_thread(thread_id, limit=4, run_limit=2)
     thread = snap.get("thread") or {}
     active_run = thread.get("activeRunId")
@@ -217,6 +267,50 @@ def _prove_stopped_and_archive(
     verify = client.read_thread(thread_id, limit=2, run_limit=1)
     vthread = verify.get("thread") or {}
     return vthread.get("archived") is True and vthread.get("activeRunId") is None
+
+
+def _reconcile_pending_attempt(
+    ledger: TaskLedger,
+    client: T3Client,
+    task: dict[str, Any],
+    pending_attempt: dict[str, Any],
+    snapshot: dict[str, Any],
+    *,
+    now: float,
+) -> dict[str, Any] | None:
+    """Check whether a previously unconfirmed pending attempt already landed in T3."""
+    req_id = pending_attempt["request_id"]
+    thread_id = task["thread_id"]
+    messages = snapshot.get("messages") or []
+    matched_msg = next((m for m in messages if m.get("clientRequestId") == req_id), None)
+    if matched_msg is None:
+        try:
+            msg_view = client.read_thread(thread_id, view="messages", limit=20, run_limit=2)
+            matched_msg = next(
+                (m for m in (msg_view.get("messages") or []) if m.get("clientRequestId") == req_id),
+                None,
+            )
+        except T3UnreachableError:
+            return {"task_id": task["task_id"], "action": "unknown", "reason": "T3 unreachable reconciling pending attempt"}
+    if matched_msg is not None:
+        latest_run = (snapshot.get("thread") or {}).get("latestRunId")
+        ledger.finish_attempt(
+            task["task_id"],
+            int(pending_attempt["attempt_no"]),
+            "started",
+            run_id=latest_run,
+            thread_id=thread_id,
+            now=now,
+        )
+        ledger.set_state(task["task_id"], "active", now=now)
+        return {
+            "task_id": task["task_id"],
+            "action": "reconciled_pending",
+            "attempt_no": pending_attempt["attempt_no"],
+            "request_id": req_id,
+            "run_id": latest_run,
+        }
+    return None
 
 
 def _replace_worker(
@@ -232,7 +326,13 @@ def _replace_worker(
     wait_ms: int,
 ) -> dict[str, Any]:
     old_thread = task["thread_id"]
-    if not _prove_stopped_and_archive(client, old_thread, wait_ms=wait_ms):
+    try:
+        old_snap = client.read_thread(old_thread, limit=2, run_limit=1)
+        stopped = _prove_stopped_and_archive(client, old_thread, wait_ms=wait_ms)
+    except T3UnreachableError as exc:
+        return {"task_id": task["task_id"], "action": "unknown", "reason": str(exc)}
+
+    if not stopped:
         ledger.finish_attempt(
             task["task_id"],
             attempt["attempt_no"],
@@ -256,20 +356,21 @@ def _replace_worker(
     else:
         ws = {"type": "root"}
 
-    progress_note = (
-        f"Replacement worker for task {task['task_id']} (attempt {attempt['attempt_no']}).\n"
-        f"Prior thread {old_thread} stopped after {error_class}: {detail}.\n"
-        f"Preserve existing uncommitted work and commits in this workspace.\n"
-        f"Goal: {contract.goal}\n"
-        f"Done when: {', '.join(c.value for c in contract.done_when)}\n"
-        f"Report DONE with an Evidence: line once checks pass."
+    old_thread_obj = old_snap.get("thread") or {}
+    runtime_mode = old_thread_obj.get("runtimeMode") or "full-access"
+    project_id = old_thread_obj.get("projectId")
+    progress_note = _format_full_contract_prompt(
+        task,
+        contract,
+        attempt_no=int(attempt["attempt_no"]),
+        old_thread=old_thread,
+        error_class=error_class,
+        detail=detail,
     )
-    old_snap = client.read_thread(old_thread, limit=1, run_limit=1)
-    project_id = (old_snap.get("thread") or {}).get("projectId")
     payload: dict[str, Any] = {
         "title": f"{task['owner_role']} · {task['task_id']}",
         "modelSelection": selection,
-        "runtimeMode": "full-access",
+        "runtimeMode": runtime_mode,
         "workspaceStrategy": ws,
         "message": progress_note,
         "clientRequestId": attempt["request_id"],
@@ -292,6 +393,9 @@ def _replace_worker(
             "request_id": attempt["request_id"],
             "reason": str(exc),
         }
+    except T3UnreachableError as exc:
+        return {"task_id": task["task_id"], "action": "unknown", "reason": str(exc)}
+
     new_thread = launched["threadId"]
     new_run = launched.get("runId")
     ledger.bind_thread(
@@ -326,6 +430,7 @@ def _replace_worker(
         "attempt_no": attempt["attempt_no"],
         "request_id": attempt["request_id"],
         "model_selection": selection,
+        "runtime_mode": runtime_mode,
     }
 
 
@@ -359,6 +464,16 @@ def recover_task(
             "reason": f"T3 unreachable ({exc}); never restarting or declaring dead",
         }
 
+    # Reconcile any unconfirmed pending attempt BEFORE retry-limit checks.
+    pending_attempts = [a for a in ledger.list_attempts(task_id) if a["status"] == "pending"]
+    pending_attempt = pending_attempts[-1] if pending_attempts else None
+    if pending_attempt is not None:
+        reconciled = _reconcile_pending_attempt(
+            ledger, client, task, pending_attempt, snapshot, now=stamp
+        )
+        if reconciled is not None:
+            return reconciled
+
     error_class, detail = classify_worker_state(
         task=task,
         snapshot=snapshot,
@@ -369,7 +484,6 @@ def recover_task(
     if error_class == "healthy":
         return {"task_id": task_id, "action": "healthy", "error_class": "healthy"}
 
-    # Hard stop 1: waiting on a person is never a failure.
     if error_class in ("waiting_human_question", "waiting_human_approval"):
         return {
             "task_id": task_id,
@@ -380,7 +494,6 @@ def recover_task(
             "approval_count": int(pending.get("approvalCount") or 0),
         }
 
-    # Hard stop 2: effects: external is NEVER restarted automatically.
     contract = validate_contract(task["contract"], depth=int(task["depth"]))
     if contract.effects == "external":
         if not apply:
@@ -388,7 +501,7 @@ def recover_task(
                 "task_id": task_id,
                 "action": "refuse_external_auto_restart",
                 "error_class": error_class,
-                "detail": detail,
+                "detail": sanitize_alert_text(detail),
             }
         return _escalate_blocked(
             ledger,
@@ -398,14 +511,13 @@ def recover_task(
             now=stamp,
         )
 
-    # Step 5: Retry limit reached -> escalate BLOCKED with evidence and recommendation.
-    if int(task["attempts"]) >= int(task["max_retries"]):
+    if pending_attempt is None and int(task["attempts"]) >= int(task["max_retries"]):
         if not apply:
             return {
                 "task_id": task_id,
                 "action": "would_escalate_blocked",
                 "error_class": error_class,
-                "detail": detail,
+                "detail": sanitize_alert_text(detail),
                 "attempts": task["attempts"],
                 "max_retries": task["max_retries"],
             }
@@ -413,27 +525,32 @@ def recover_task(
             ledger,
             task,
             reason=f"retry limit reached ({task['attempts']}/{task['max_retries']}) after {error_class}: {detail}",
-            recommendation="Inspect the thread transcript and preserved worktree, then steer manually or split the task.",
+            recommendation="Inspect the thread transcript and preserved workspace, then steer manually or split the task.",
             now=stamp,
         )
 
     thread = snapshot.get("thread") or {}
     current_selection = thread.get("modelSelection")
 
-    # Step 3: Quota -> switch plan on the same thread; if refused, Step 4 replace.
     if error_class == "quota":
         if not apply or not opts.auto_plan_switch:
             return {
                 "task_id": task_id,
                 "action": "would_switch_plan",
                 "error_class": error_class,
-                "detail": detail,
+                "detail": sanitize_alert_text(detail),
             }
         try:
             caps = client.capabilities()
         except T3UnreachableError as exc:
             return {"task_id": task_id, "action": "unknown", "reason": str(exc)}
-        next_sel = plan_selector(current_selection, caps.get("providers") or [])
+        if pending_attempt is not None and pending_attempt.get("provider_instance") and pending_attempt.get("model"):
+            next_sel = {
+                "instanceId": pending_attempt["provider_instance"],
+                "model": pending_attempt["model"],
+            }
+        else:
+            next_sel = plan_selector(current_selection, caps.get("providers") or [])
         if next_sel is None:
             return _escalate_blocked(
                 ledger,
@@ -442,7 +559,7 @@ def recover_task(
                 recommendation="Wait for quota reset or enable another provider plan, then continue the thread.",
                 now=stamp,
             )
-        attempt = ledger.reserve_attempt(
+        attempt = pending_attempt or ledger.reserve_attempt(
             task_id,
             "switch_plan",
             provider_instance=next_sel["instanceId"],
@@ -452,6 +569,8 @@ def recover_task(
         )
         try:
             client.configure_thread(thread_id, next_sel)
+        except T3UnreachableError as exc:
+            return {"task_id": task_id, "action": "unknown", "reason": str(exc)}
         except T3RefusedError:
             if not opts.auto_replace:
                 ledger.finish_attempt(
@@ -466,7 +585,7 @@ def recover_task(
                     ledger,
                     task,
                     reason="T3 refused in-place plan switch and automatic replacement is disabled",
-                    recommendation="Enable auto_replace or launch a replacement worker in the same worktree.",
+                    recommendation="Enable auto_replace or launch a replacement worker in the same workspace.",
                     now=stamp,
                 )
             return _replace_worker(
@@ -497,6 +616,9 @@ def recover_task(
                 "request_id": attempt["request_id"],
                 "reason": str(exc),
             }
+        except T3UnreachableError as exc:
+            return {"task_id": task_id, "action": "unknown", "reason": str(exc)}
+
         ledger.bind_thread(
             task_id,
             thread_id=thread_id,
@@ -528,20 +650,22 @@ def recover_task(
             "model_selection": next_sel,
         }
 
-    # Step 2: Continue the same thread (preserving conversation and worktree).
     if not apply or not opts.auto_continue:
         return {
             "task_id": task_id,
             "action": "would_continue",
             "error_class": error_class,
-            "detail": detail,
+            "detail": sanitize_alert_text(detail),
         }
 
     if error_class == "stuck" and thread.get("activeRunId"):
-        client.interrupt_thread(thread_id, run_id=thread["activeRunId"])
-        waited = client.wait_thread(
-            thread_id, run_id=thread["activeRunId"], timeout_ms=opts.stop_wait_ms
-        )
+        try:
+            client.interrupt_thread(thread_id, run_id=thread["activeRunId"])
+            waited = client.wait_thread(
+                thread_id, run_id=thread["activeRunId"], timeout_ms=opts.stop_wait_ms
+            )
+        except T3UnreachableError as exc:
+            return {"task_id": task_id, "action": "unknown", "reason": str(exc)}
         if waited.get("timedOut") or waited.get("status") not in TERMINAL_RUN_STATES:
             return {
                 "task_id": task_id,
@@ -550,7 +674,7 @@ def recover_task(
                 "detail": "stuck run did not stop within bound",
             }
 
-    attempt = ledger.reserve_attempt(
+    attempt = pending_attempt or ledger.reserve_attempt(
         task_id, "continue", thread_id=thread_id, now=stamp
     )
     if error_class == "finished_unreported":
@@ -561,8 +685,8 @@ def recover_task(
     else:
         prompt = (
             f"Continuing task {task_id} (attempt {attempt['attempt_no']} of {task['max_retries']}) "
-            f"after {error_class}: {detail}. Keep your existing worktree changes, finish the contract, "
-            f"and report DONE with an Evidence: line."
+            f"after {error_class}: {sanitize_alert_text(detail)}. Keep your existing workspace changes, "
+            f"finish the contract, and report DONE with an Evidence: line."
         )
     try:
         sent = client.send_message(
@@ -576,8 +700,9 @@ def recover_task(
             "request_id": attempt["request_id"],
             "reason": str(exc),
         }
+    except T3UnreachableError as exc:
+        return {"task_id": task_id, "action": "unknown", "reason": str(exc)}
     except T3RefusedError as exc:
-        # Thread cannot be continued (e.g., archived/broken): fall through to Step 4 if opted in.
         if opts.auto_replace and current_selection:
             return _replace_worker(
                 ledger,
@@ -602,7 +727,7 @@ def recover_task(
             ledger,
             task,
             reason=f"continue refused ({exc})",
-            recommendation="Inspect the thread and launch a replacement worker in the same worktree.",
+            recommendation="Inspect the thread and launch a replacement worker in the same workspace.",
             now=stamp,
         )
 
