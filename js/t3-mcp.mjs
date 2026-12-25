@@ -604,10 +604,10 @@ function validateLaunchPayload(payload, flags) {
     usage('launch payload requires a non-empty title');
   }
   const bootstrap = flags.bootstrap === true;
-  if (bootstrap && payload.message) {
+  if (bootstrap && (Object.hasOwn(payload, 'message') || Object.hasOwn(payload, 'attachments'))) {
     throw new Refusal(
       'bootstrap_idle_only',
-      '--bootstrap is only valid for idle setup threads without a message',
+      '--bootstrap is only valid for idle setup threads without a message or attachments',
       4,
     );
   }

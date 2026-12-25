@@ -251,17 +251,19 @@ try {
   assert.equal(JSON.parse(r.stdout).error.code, 'delivery_unconfirmed');
   sendMode = 'ok';
 
-  // --bootstrap rejects any payload carrying a message
-  r = await runCli([
-    'launch',
-    '--bootstrap',
-    '--payload',
-    JSON.stringify({ projectId: 'p1', title: 'worker', message: 'bypass' }),
-    '--token-file',
-    tokenPath,
-  ]);
-  assert.equal(r.status, 4);
-  assert.equal(JSON.parse(r.stdout).error.code, 'bootstrap_idle_only');
+  // --bootstrap rejects any payload carrying a message (including empty string)
+  for (const msg of ['bypass', '']) {
+    r = await runCli([
+      'launch',
+      '--bootstrap',
+      '--payload',
+      JSON.stringify({ projectId: 'p1', title: 'worker', message: msg }),
+      '--token-file',
+      tokenPath,
+    ]);
+    assert.equal(r.status, 4);
+    assert.equal(JSON.parse(r.stdout).error.code, 'bootstrap_idle_only');
+  }
 
   // Launch without contract/depth metadata refuses with exit 4
   r = await runCli([
