@@ -7,9 +7,8 @@ import os
 import sys
 
 from t3_orchestrator import scheduler
-from t3_orchestrator.contracts import ContractError
+from t3_orchestrator.contracts import ContractError, RUNTIME_MODES
 from t3_orchestrator.first_mate_config import (
-    RUNTIME_MODES,
     _safe_load_hierarchy,
     load_first_mate_config,
     off_switch_path,

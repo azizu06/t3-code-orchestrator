@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import re
+import tempfile
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 JS_DIR = REPO_ROOT / "js"
@@ -32,6 +34,20 @@ def t3_db_path() -> Path:
 def local_bin_dir() -> Path:
     override = os.environ.get("T3_ORCHESTRATOR_BIN_DIR")
     return Path(override).expanduser() if override else Path.home() / ".local/bin"
+
+
+def atomic_write_json(path: Path, data: Any, *, indent: int | None = None, sort_keys: bool = False) -> None:
+    """Replace `path` with JSON, mode 0600, or leave the old file intact on failure."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        try:
+            json.dump(data, handle, indent=indent, sort_keys=sort_keys)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+            os.replace(handle.name, path)
+        finally:
+            Path(handle.name).unlink(missing_ok=True)
 
 
 def runs_dir() -> Path:

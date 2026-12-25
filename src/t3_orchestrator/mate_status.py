@@ -14,7 +14,7 @@ import sys
 import time
 
 from t3_orchestrator import crew_recovery, plan_failover, remote_access, routine_host
-from t3_orchestrator.config import config_dir, inbox_dir, is_paused, load_hierarchy, runs_dir, t3_db_path
+from t3_orchestrator.config import atomic_write_json, config_dir, inbox_dir, is_paused, load_hierarchy, runs_dir, t3_db_path
 from t3_orchestrator.dispatch_guard import claim
 from t3_orchestrator.handoffs import escalate, reconcile_intents
 from t3_orchestrator.mate_crew import crew_activity, launch_selection, target_pin
@@ -28,7 +28,6 @@ from t3_orchestrator.mate_reports import (
     routine_groups,
 )
 from t3_orchestrator.mate_scan import PREFIX, TAG, audit_state_dir, inspect, reconcile, role_selection
-from t3_orchestrator.route_worker import save
 from t3_orchestrator.workers import external_agents
 
 CLAUDE_MATCHER = (
@@ -202,7 +201,7 @@ def check_once() -> int:
             return 0
         data = read_status(record=True)
         escalate(audit_root, inbox_dir(), data, time.time())
-        save(audit_root / "status.json", data)
+        atomic_write_json(audit_root / "status.json", data)
         return int("roles" not in data)
 
 
@@ -241,7 +240,7 @@ def main(argv=None) -> int:
     if args == ["--record"]:
         audit_root = audit_state_dir()
         audit_root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        save(audit_root / "manual-status.json", data)
+        atomic_write_json(audit_root / "manual-status.json", data)
     else:
         print(json.dumps(data, indent=2))
     return int("roles" not in data)

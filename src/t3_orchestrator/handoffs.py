@@ -9,8 +9,8 @@ import sqlite3
 import tempfile
 import time
 
+from t3_orchestrator.config import atomic_write_json
 from t3_orchestrator.dispatch_guard import claim, digest
-from t3_orchestrator.route_worker import save
 
 
 def revision_slot(key, previous, kind):
@@ -139,7 +139,7 @@ def escalate(root: Path, inbox: Path, report, now):
             for key, _ in due:
                 live[key]["notified"] = True
         if previous != live:
-            save(ledger, live)
+            atomic_write_json(ledger, live)
 
 
 def bindings_for_read(root: Path):
@@ -195,7 +195,7 @@ def review(root: Path, report, key, reference):
             if json.loads(path.read_text()) != record:
                 raise ValueError("prior review differs")
             return
-        save(path, record)
+        atomic_write_json(path, record)
 
 
 def check_reviews(root: Path, report, chains, now):

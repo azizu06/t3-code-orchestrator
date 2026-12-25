@@ -72,10 +72,9 @@ def load_settings() -> dict:
     return data
 
 
-def thread_ids(path: Path | None = None, managed_names: tuple[str, ...] | None = None):
+def thread_ids(path: Path | None = None):
     """Return {role: thread_id} for explicitly managed failover roles only."""
-    ids, _, managed = load_hierarchy(path)
-    allowlist = managed_names if managed_names is not None else managed
+    ids, _, allowlist = load_hierarchy(path)
     if not allowlist:
         raise ValueError("hierarchy config must explicitly list managed_failover_roles")
     selected = {name: ids[name] for name in allowlist if name in ids}
@@ -84,10 +83,8 @@ def thread_ids(path: Path | None = None, managed_names: tuple[str, ...] | None =
     return selected
 
 
-def routines_active(pause_file: Path | str | None = None) -> bool:
-    if pause_file is None:
-        pause_file = load_settings().get("pause_file")
-    return not is_paused(pause_file)
+def routines_active() -> bool:
+    return not is_paused(load_settings().get("pause_file"))
 
 
 def unroutable_roles():

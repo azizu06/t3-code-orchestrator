@@ -12,9 +12,8 @@ import sqlite3
 import sys
 import time
 
-from t3_orchestrator.config import load_hierarchy, state_dir, t3_db_path
+from t3_orchestrator.config import atomic_write_json, load_hierarchy, state_dir, t3_db_path
 from t3_orchestrator.dispatch_guard import claim, digest
-from t3_orchestrator.route_worker import save
 
 TABLE = "orchestration_v2_projection_subagents"
 
@@ -109,7 +108,7 @@ def record(db, ids, root: Path, role, key, replacement):
                 raise ValueError("invalid recovery receipt")
             if json.loads(other.read_text()).get("replacement") == replacement:
                 raise ValueError("replacement already linked")
-        save(path, data)
+        atomic_write_json(path, data)
 
 
 def inspect(db, ids, root: Path, now):

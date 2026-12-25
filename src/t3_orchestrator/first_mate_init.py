@@ -12,13 +12,13 @@ import uuid
 
 from t3_orchestrator import scheduler
 from t3_orchestrator.config import config_dir, hierarchy_path
+from t3_orchestrator.contracts import RUNTIME_MODES
 from t3_orchestrator.first_mate_quota import pick_default_selection
 from t3_orchestrator.first_mate_config import (
     DEFAULT_RUNTIME_MODE,
     ROLE_FILES,
     ROLE_NAME_RE,
     ROLES_SOURCE_DIR,
-    RUNTIME_MODES,
     _default_first_mate_config,
     _find_t3_bin,
     _is_thread_live,

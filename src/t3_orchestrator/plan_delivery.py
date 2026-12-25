@@ -9,9 +9,8 @@ from pathlib import Path
 import re
 import sqlite3
 import subprocess
-import tempfile
 
-from t3_orchestrator.config import JS_DIR, t3_db_path, t3_home
+from t3_orchestrator.config import JS_DIR, atomic_write_json, t3_db_path, t3_home
 from t3_orchestrator.plan_choice import lane_selection
 from t3_orchestrator.plan_quota import DRIVERS, PLANS, parse_result, timestamp
 
@@ -170,13 +169,4 @@ class T3:
 
 
 def save_state(path: Path, state):
-    path = Path(path)
-    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as output:
-        temporary = Path(output.name)
-        try:
-            json.dump(state, output, sort_keys=True)
-            output.flush()
-            os.fsync(output.fileno())
-            os.replace(temporary, path)
-        finally:
-            temporary.unlink(missing_ok=True)
+    atomic_write_json(path, state, sort_keys=True)

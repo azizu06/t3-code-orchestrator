@@ -30,13 +30,13 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-import tempfile
 import textwrap
 import time
 from zoneinfo import ZoneInfo
 
 from t3_orchestrator import plan_failover, routine_host
 from t3_orchestrator.config import (
+    atomic_write_json,
     config_dir,
     inbox_dir,
     is_paused,
@@ -131,15 +131,7 @@ def load(name, default):
 
 
 def save(path: Path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
-        try:
-            json.dump(data, output)
-            output.flush()
-            os.fsync(output.fileno())
-            os.replace(output.name, path)
-        finally:
-            Path(output.name).unlink(missing_ok=True)
+    atomic_write_json(path, data)
 
 
 def log(text):
@@ -209,7 +201,7 @@ def compose(key, job, outcome, detail="", receipt="", source="routine", limit=DE
     return "\n".join(lines)
 
 
-def accept(key, text, state="spooled", *, stamp=None):
+def accept(key, text, *, stamp=None):
     """Record the key and queue the text. Returns the spool file, or None for a seen key."""
     with Lock("ledger", 30) as held:
         if not held:
@@ -220,9 +212,8 @@ def accept(key, text, state="spooled", *, stamp=None):
         spool = spool_dir()
         spool.mkdir(parents=True, exist_ok=True)
         path = spool / f"{time.time_ns():020d}-{ref_of(key)}.json"
-        if state == "spooled":
-            save(path, dict(key=key, ref=ref_of(key), text=text, created=now(), attempts=0))
-        seen[key] = dict(at=int(now()), state=state)
+        save(path, dict(key=key, ref=ref_of(key), text=text, created=now(), attempts=0))
+        seen[key] = dict(at=int(now()), state="spooled")
         if stamp is not None:
             seen[key]["stamp"] = stamp
         save(deliver_state_dir() / "seen.json", seen)
@@ -250,18 +241,17 @@ def t3_binary():
     return None
 
 
-def t3(args, text=None, timeout=20):
+def t3(args, timeout=20):
     binary = t3_binary()
     if not binary:
         return 127, "the t3 CLI was not found"
     try:
         out = subprocess.run(
             [binary, *args],
-            input=text,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=timeout,
-            **({} if text is not None else dict(stdin=subprocess.DEVNULL)),
         )
         return out.returncode, (out.stdout if out.returncode == 0 else out.stdout + out.stderr)
     except subprocess.TimeoutExpired:
@@ -270,9 +260,9 @@ def t3(args, text=None, timeout=20):
         return 126, f"{type(error).__name__}: {error}"
 
 
-def hub(thread, messages=0):
-    """Return ('ready', user_texts), ('pending', why), or ('down', why)."""
-    code, out = t3(["thread", "show", thread, "--json", "--messages", str(messages)])
+def hub(thread):
+    """Return ('ready', None), ('pending', why), or ('down', why)."""
+    code, out = t3(["thread", "show", thread, "--json", "--messages", "0"])
     if code:
         return "down", " ".join(out.split())[:200] or f"t3 thread show exited {code}"
     try:
@@ -289,11 +279,7 @@ def hub(thread, messages=0):
         return "down", "t3 thread show gave no pendingRequestCount"
     if waiting > 0:
         return "pending", f"the Hub is waiting on {waiting} question or approval"
-    return "ready", [
-        str(row.get("text", ""))
-        for row in data.get("messages") or []
-        if isinstance(row, dict) and row.get("role") == "user"
-    ]
+    return "ready", None
 
 
 def notify(text):

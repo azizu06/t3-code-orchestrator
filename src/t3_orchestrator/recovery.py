@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import json
 import re
 import time
-from typing import Any, Callable, Optional
+from typing import Any
 
 from t3_orchestrator import ownership, route as agent_route
 from t3_orchestrator.config import config_dir
@@ -46,9 +46,6 @@ class RecoveryOptions:
     auto_replace: bool = False
     stuck_after_secs: float = 1800.0
     stop_wait_ms: int = 10000
-
-
-PlanSelector = Callable[[dict[str, Any], list[dict[str, Any]]], Optional[dict[str, Any]]]
 
 
 def sanitize_alert_text(text: str, *, max_len: int = 240) -> str:
@@ -200,7 +197,6 @@ def default_plan_selector(
     quota: dict[str, Any] | None = None,
     route_cfg: dict[str, Any] | None = None,
     preference_order: list[str] | None = None,
-    min_tier: str | None = None,
 ) -> dict[str, Any] | None:
     """Pick the next eligible provider/model using agent-route quota ranking or user preference without silently downgrading tier."""
     cur_instance = (current_selection or {}).get("instanceId")
@@ -219,7 +215,7 @@ def default_plan_selector(
         except (OSError, ValueError):
             rules_table = None
 
-    required_tier = min_tier or infer_model_tier(cur_model, rules_table=rules_table)
+    required_tier = infer_model_tier(cur_model, rules_table=rules_table)
     required_rank = TIER_RANK.get(required_tier, 1)
 
     # 1. Quota-aware ranking via agent-route when quota-axi + dispatch-rules.json are available
@@ -247,25 +243,12 @@ def default_plan_selector(
             inst = prov.get("providerInstanceId")
             if not inst or inst == cur_instance:
                 continue
-            # Match the exact model selected by dispatch-rules.json for this tier and verify tier + effort floor
-            models = [m for m in (prov.get("models") or []) if isinstance(m, dict) and m.get("id")]
-            pm = (r_model or "").strip().lower()
-            chosen = next(
-                (
-                    m
-                    for m in models
-                    if (str(m["id"]).lower() == pm or (pm and pm in str(m["id"]).lower()))
-                    and TIER_RANK[infer_model_tier(m["id"], rules_table=rules_table)] >= required_rank
-                ),
-                None,
+            chosen = _pick_model_from_provider(
+                prov,
+                preferred_model=r_model,
+                required_rank=required_rank,
+                rules_table=rules_table,
             )
-            if chosen is None:
-                chosen = _pick_model_from_provider(
-                    prov,
-                    preferred_model=r_model,
-                    required_rank=required_rank,
-                    rules_table=rules_table,
-                )
             if chosen is not None:
                 eff = (r_effort or ("high" if required_rank >= TIER_RANK["hard"] else "medium")).strip().lower()
                 sel = _build_selection(
@@ -802,7 +785,6 @@ def recover_task(
     client: T3Client,
     task_id: str,
     *,
-    plan_selector: PlanSelector = default_plan_selector,
     opts: RecoveryOptions = RecoveryOptions(),
     apply: bool = False,
     now: float | None = None,
@@ -964,7 +946,7 @@ def recover_task(
                 "model": p_model,
             }
         else:
-            next_sel = plan_selector(current_selection, caps.get("providers") or [])
+            next_sel = default_plan_selector(current_selection, caps.get("providers") or [])
         if next_sel is None:
             return _escalate_blocked(
                 ledger,

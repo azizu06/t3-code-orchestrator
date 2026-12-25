@@ -19,7 +19,7 @@ import uuid
 
 from t3_orchestrator import dispatch_guard as guard
 from t3_orchestrator import plan_worker
-from t3_orchestrator.config import local_bin_dir, runs_dir, state_dir
+from t3_orchestrator.config import atomic_write_json, local_bin_dir, runs_dir
 from t3_orchestrator.provider_cli import provider_cli, quota_command
 from t3_orchestrator.workers import QUOTA_NAMES, TASK, UUID, external_agents, number
 
@@ -49,14 +49,6 @@ API_ENV = {
 }
 
 
-def bin_dir() -> Path:
-    return local_bin_dir()
-
-
-def plan_state_dir() -> Path:
-    return state_dir() / "plan-workers"
-
-
 def subscription_env():
     excluded = API_ENV | {
         "OPENAI_API_KEY",
@@ -80,21 +72,14 @@ def parse_routes(output):
 
 
 def save(path: Path, data):
-    path = Path(path)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as handle:
-        json.dump(data, handle)
-        handle.write("\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-        temporary = Path(handle.name)
-    temporary.replace(path)
+    atomic_write_json(path, data)
 
 
 def routes(kind, difficulty):
     env = subscription_env()
     env["PATH"] = quota_command()[1]["PATH"]
     result = subprocess.run(
-        [str(bin_dir() / "agent-route"), "--pick", "--kind", kind, "--difficulty", difficulty],
+        [str(local_bin_dir() / "agent-route"), "--pick", "--kind", kind, "--difficulty", difficulty],
         env=env,
         capture_output=True,
         text=True,
@@ -144,7 +129,7 @@ def gemini_busy() -> bool:
 
 def ready(route, kind) -> bool:
     provider = route["provider"]
-    local = bin_dir()
+    local = local_bin_dir()
     if kind in HOST_ONLY or not provider_cli(provider, local):
         return False
     if provider == "devin":
@@ -152,7 +137,7 @@ def ready(route, kind) -> bool:
     if provider in ("grok", "agy") and not os.access(local / "plan-worker", os.X_OK):
         return False
     if provider == "agy":
-        pstate = plan_state_dir()
+        pstate = plan_worker.worker_state_dir()
         if (pstate / "agy.stopped").exists() or gemini_busy():
             return False
         try:
@@ -165,8 +150,8 @@ def ready(route, kind) -> bool:
     return True
 
 
-def reserve(args, candidates, runs_root: Path | None = None):
-    root = runs_root or runs_dir()
+def reserve(args, candidates):
+    root = runs_dir()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (root / ".dispatch.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -268,7 +253,7 @@ def dispatch(args, reservation, task):
         "Respect workspace and approval boundaries. Report actual verification.\n\n" + task
     )
     code = 1
-    local = bin_dir()
+    local = local_bin_dir()
     try:
         meta["status"] = "running"
         save(receipt, meta)
@@ -358,7 +343,7 @@ def dispatch(args, reservation, task):
                 timeout=args.timeout + 90,
             )
             code = completed.returncode
-            matches = list(plan_state_dir().glob("????????-" + worker_name))
+            matches = list(plan_worker.worker_state_dir().glob("????????-" + worker_name))
             if not code and len(matches) == 1:
                 content, stats = native_result(matches[0], worker_name, args.directory, task, meta)
                 meta.update(stats)
@@ -574,15 +559,15 @@ def main(argv=None) -> int:
             return 2
         if resource:
             save(resource, key)
-        code = run_claimed(args, candidates, raw, task, signature, path, runs_root)
+        code = run_claimed(args, candidates, raw, task, signature, path)
         if resource and (code == 0 or not path.exists()):
             resource.unlink()
         return code
 
 
-def run_claimed(args, candidates, raw, task, signature, path, runs_root: Path | None = None):
-    runs_root = runs_root or runs_dir()
-    reservation = reserve(args, candidates, runs_root=runs_root)
+def run_claimed(args, candidates, raw, task, signature, path):
+    runs_root = runs_dir()
+    reservation = reserve(args, candidates)
     if not reservation:
         if args.provider in PLANS:
             ident = "external-" + uuid.uuid4().hex
@@ -617,7 +602,7 @@ def run_claimed(args, candidates, raw, task, signature, path, runs_root: Path | 
     if meta.get("not_started") and args.provider == "auto":
         try:
             ranked, _ = routes(args.kind, args.difficulty)
-            second = reserve(args, [r for r in ranked if r["provider"] != meta["provider"]], runs_root=runs_root)
+            second = reserve(args, [r for r in ranked if r["provider"] != meta["provider"]])
         except (OSError, subprocess.SubprocessError):
             second = None
         if second:

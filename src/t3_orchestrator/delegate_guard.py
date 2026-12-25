@@ -169,9 +169,9 @@ def option_map(value):
     return object_arg(value)
 
 
-def target_findings(args, policy=None):
+def target_findings(args):
     """Check contract fields and explicit pins without inferring approval from task text."""
-    policy = load_policy() if policy is None else policy
+    policy = load_policy()
     target = args.get("target")
     if target is None:
         target = {}
@@ -293,8 +293,8 @@ def quota_findings(target, policy=None):
     return [], []
 
 
-def evaluate(call, caller, quota=quota_findings, advisory=False, policy=None):
-    target, blocks, notes = target_findings(call.args, policy=policy)
+def evaluate(call, caller, quota=quota_findings, advisory=False):
+    target, blocks, notes = target_findings(call.args)
     if isinstance(caller, str) and caller.startswith("thread:delegated-task:"):
         notes.append("caller is a Crew Mate; the parent owns redispatch unless nested delegation was explicitly authorized")
     elif not caller:

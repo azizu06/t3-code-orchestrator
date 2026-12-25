@@ -9,7 +9,6 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import time
@@ -32,12 +31,6 @@ __all__ = [
     "ended_providers",
 ]
 
-ROUTE_RE = re.compile(
-    r"^ROUTE v1 kind=(?P<kind>\S+) (?:difficulty=(?P<difficulty>\S+)|"
-    r"ambiguity=(?P<ambiguity>\S+) blast=(?P<blast>\S+) check=(?P<check>\S+)(?: approved=(?P<approved>fable))?)"
-    r" -> model=(?P<model>\S+) effort=(?P<effort>\S+)\s*$",
-    re.M,
-)
 DIFFICULTIES = ("easy", "medium", "hard", "top")
 NO_PLANS = "--difficulty requires a multi-plan providers section in routing.json"
 
@@ -97,10 +90,10 @@ def profile_for(provider, difficulty, cfg, kind):
     return profile["model"], effort_of(provider, profile, difficulty, cfg)
 
 
-def claude_limit(cfg, now=None):
+def claude_limit(cfg):
     """Return providers.claude_limit once its start timestamp has passed, else None."""
     limit = (cfg.get("providers") or {}).get("claude_limit")
-    if limit and (time.time() if now is None else now) >= datetime.fromisoformat(limit["starts"]).timestamp():
+    if limit and time.time() >= datetime.fromisoformat(limit["starts"]).timestamp():
         return limit
     return None
 
@@ -186,8 +179,8 @@ def score_for(kind, ambiguity, blast, check, cfg):
     return sum(axes[name][val] for name, val in (("ambiguity", ambiguity), ("blast", blast), ("check", check)))
 
 
-def codex_route(kind, ambiguity=None, blast=None, check=None, difficulty=None, cfg=None):
-    cfg = cfg or load()
+def codex_route(kind, ambiguity=None, blast=None, check=None, difficulty=None):
+    cfg = load()
     plans = cfg.get("providers")
     if difficulty and not plans:
         raise ValueError(NO_PLANS)

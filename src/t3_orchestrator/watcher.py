@@ -10,10 +10,8 @@ from t3_orchestrator.config import is_paused
 from t3_orchestrator.ledger import LedgerError, TaskLedger
 from t3_orchestrator.protocol import build_envelope
 from t3_orchestrator.recovery import (
-    PlanSelector,
     RecoveryOptions,
     classify_worker_state,
-    default_plan_selector,
     recover_task,
     sanitize_alert_text,
     task_has_open_children,
@@ -176,21 +174,8 @@ def climb_question(
     already_at_hub = task["state"] == "question" and [parent, "hub"] in existing_path
     parent_inc_key = f"ask:{task_id}:{request_id or 'q'}"
     hub_inc_key = f"ask-hub:{task_id}:{request_id or 'q'}"
-    with ledger._connect() as conn:
-        parent_wake_exists = (
-            conn.execute(
-                "SELECT 1 FROM wakes WHERE incident_key=? AND target_role=? LIMIT 1",
-                (parent_inc_key, parent),
-            ).fetchone()
-            is not None
-        )
-        hub_wake_exists = (
-            conn.execute(
-                "SELECT 1 FROM wakes WHERE incident_key=? AND target_role='hub' LIMIT 1",
-                (hub_inc_key,),
-            ).fetchone()
-            is not None
-        )
+    parent_wake_exists = ledger.has_wake(parent_inc_key, target_role=parent)
+    hub_wake_exists = ledger.has_wake(hub_inc_key, target_role="hub")
 
     wakes: list[str] = []
     env_up = build_envelope(
@@ -286,13 +271,7 @@ def _bound_question_binding(ledger: TaskLedger, task_id: str) -> tuple[str | Non
         if wake.get("task_id") == task_id and wake.get("kind") == "worker_question":
             payload = wake.get("payload") or {}
             return payload.get("request_id"), payload.get("worker_thread_id")
-    for env in reversed(ledger.list_envelopes(task_id)):
-        if env.get("kind") == "ASK":
-            for line in (env.get("body") or "").splitlines():
-                if line.startswith("Request-ID: "):
-                    return line.split("Request-ID: ", 1)[1].strip(), None
-            break
-    return None, None
+    return _latest_ask_request_id(ledger, task_id), None
 
 
 def route_answer(
@@ -444,7 +423,6 @@ def watch_cycle(
     role_threads: dict[str, str],
     *,
     opts: WatchOptions = WatchOptions(),
-    plan_selector: PlanSelector = default_plan_selector,
     now: float | None = None,
 ) -> dict[str, Any]:
     """Run one deterministic, zero-token supervision cycle across all open tasks."""
@@ -553,7 +531,6 @@ def watch_cycle(
                     )
                     alerts.append(inc_key)
                 continue
-            continue
 
         thread_id = task.get("thread_id")
         if not thread_id or state in ("reported", "verified", "blocked"):
@@ -653,7 +630,6 @@ def watch_cycle(
                 ledger,
                 client,
                 tid,
-                plan_selector=plan_selector,
                 opts=rec_opts,
                 apply=True,
                 now=stamp,

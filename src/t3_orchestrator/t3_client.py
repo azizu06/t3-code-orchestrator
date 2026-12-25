@@ -38,7 +38,6 @@ class T3RefusedError(T3Error):
 class T3Client(Protocol):
     def status(self) -> dict[str, Any]: ...
     def capabilities(self) -> dict[str, Any]: ...
-    def list_projects(self) -> list[dict[str, Any]]: ...
     def ensure_project(self, root_path: str, title: str | None = None) -> dict[str, Any]: ...
     def list_threads(
         self, project_id: str | None = None, *, client_request_id: str | None = None
@@ -75,23 +74,8 @@ class T3Client(Protocol):
 class McpT3Client:
     """Adapter that talks to a live T3 Code server over Streamable HTTP /mcp via js/t3-mcp.mjs."""
 
-    def __init__(
-        self,
-        *,
-        token_file: Path | str | None = None,
-        node_bin: str | None = None,
-        timeout: int = 60,
-        script_path: Path | None = None,
-    ):
-        self.token_file = Path(token_file) if token_file else None
-        self.node_bin = node_bin or shutil.which("node") or "node"
-        self.timeout = timeout
-        self.script = script_path or (JS_DIR / "t3-mcp.mjs")
-
     def _run(self, verb: str, args: list[str], *, stdin_text: str | None = None) -> dict[str, Any]:
-        cmd = [self.node_bin, str(self.script), verb, *args]
-        if self.token_file is not None:
-            cmd.extend(["--token-file", str(self.token_file)])
+        cmd = [shutil.which("node") or "node", str(JS_DIR / "t3-mcp.mjs"), verb, *args]
         env = dict(os.environ)
         env.setdefault("T3CODE_HOME", str(t3_home()))
         env.setdefault("T3_ORCHESTRATOR_CONFIG_DIR", str(config_dir()))
@@ -101,7 +85,7 @@ class McpT3Client:
                 input=stdin_text,
                 capture_output=True,
                 text=True,
-                timeout=self.timeout,
+                timeout=60,
                 env=env,
             )
         except FileNotFoundError as exc:
@@ -129,31 +113,14 @@ class McpT3Client:
             raise T3RefusedError(code, msg, proc.returncode)
         raise T3UnreachableError(code, msg, proc.returncode or 1)
 
-    def login(
-        self,
-        *,
-        url: str | None = None,
-        t3_bin: str | None = None,
-        base_dir: str | None = None,
-        label: str = "t3-orchestrator",
-    ) -> dict[str, Any]:
-        args = ["--access", "full-access", "--label", label]
-        if url:
-            args.extend(["--url", url])
-        if t3_bin:
-            args.extend(["--t3", t3_bin])
-        if base_dir:
-            args.extend(["--base-dir", base_dir])
-        return self._run("login", args)
+    def login(self, *, t3_bin: str) -> dict[str, Any]:
+        return self._run("login", ["--access", "full-access", "--t3", t3_bin])
 
     def status(self) -> dict[str, Any]:
         return self._run("status", [])
 
     def capabilities(self) -> dict[str, Any]:
         return self._run("capabilities", [])
-
-    def list_projects(self) -> list[dict[str, Any]]:
-        return list(self._run("projects", []).get("projects", []))
 
     def ensure_project(self, root_path: str, title: str | None = None) -> dict[str, Any]:
         args = ["--root", root_path]
@@ -171,9 +138,9 @@ class McpT3Client:
             args.extend(["--client-request-id", client_request_id])
         return list(self._run("threads", args).get("threads", []))
 
-    def launch_thread(self, payload: dict[str, Any], *, bootstrap: bool = False) -> dict[str, Any]:
+    def launch_thread(self, payload: dict[str, Any]) -> dict[str, Any]:
         args = ["--payload", json.dumps(payload)]
-        if bootstrap or not payload.get("message"):
+        if not payload.get("message"):
             args.append("--bootstrap")
         return self._run("launch", args)
 
@@ -280,9 +247,7 @@ class FakeThread:
 class FakeT3Client:
     """In-memory deterministic fake T3 server for end-to-end tests."""
 
-    def __init__(self, *, environment_id: str = "env-fake-0001", server_version: str = "0.1.17"):
-        self.environment_id = environment_id
-        self.server_version = server_version
+    def __init__(self):
         self.reachable = True
         self.projects: dict[str, dict[str, Any]] = {}
         self.threads: dict[str, FakeThread] = {}
@@ -365,18 +330,14 @@ class FakeT3Client:
             "ok": True,
             "origin": "http://127.0.0.1:3773",
             "access": "full-access",
-            "environmentId": self.environment_id,
-            "serverVersion": self.server_version,
+            "environmentId": "env-fake-0001",
+            "serverVersion": "0.1.17",
             "toolCount": 67,
         }
 
     def capabilities(self) -> dict[str, Any]:
         self._require_reachable()
         return {"ok": True, "providers": self.providers}
-
-    def list_projects(self) -> list[dict[str, Any]]:
-        self._require_reachable()
-        return list(self.projects.values())
 
     def ensure_project(self, root_path: str, title: str | None = None) -> dict[str, Any]:
         self._require_reachable()
@@ -453,7 +414,7 @@ class FakeT3Client:
         self.threads[tid] = thread
         run_id = None
         if payload.get("message"):
-            sent = self._append_send(thread, payload["message"], cid or f"launch-{tid}")
+            sent = self._append_send(thread, payload["message"])
             run_id = sent["runId"]
         result = {
             "ok": True,
@@ -474,7 +435,7 @@ class FakeT3Client:
             )
         return result
 
-    def _append_send(self, thread: FakeThread, message: str, cid: str) -> dict[str, Any]:
+    def _append_send(self, thread: FakeThread, message: str) -> dict[str, Any]:
         self._msg_seq += 1
         self._run_seq += 1
         msg_id = f"msg-{self._msg_seq}"
@@ -511,7 +472,7 @@ class FakeT3Client:
         thread = self._get(thread_id)
         if client_request_id in self.sent_requests:
             return dict(self.sent_requests[client_request_id])
-        result = self._append_send(thread, message, client_request_id)
+        result = self._append_send(thread, message)
         self.sent_requests[client_request_id] = result
         self.send_log.append(
             {
@@ -641,7 +602,6 @@ class FakeT3Client:
         *,
         error: str | None = None,
         started_at: float | None = None,
-        completed_at: float | None = None,
     ) -> None:
         thread = self.threads[thread_id]
         now = time.time()
@@ -653,7 +613,7 @@ class FakeT3Client:
                     "runId": rid,
                     "status": status,
                     "startedAt": started_at or now,
-                    "completedAt": completed_at,
+                    "completedAt": None,
                     "error": error,
                 }
             )
@@ -663,9 +623,7 @@ class FakeT3Client:
             run["status"] = status
             if started_at is not None:
                 run["startedAt"] = started_at
-            run["completedAt"] = completed_at if completed_at is not None else (
-                now if status != "running" else None
-            )
+            run["completedAt"] = now if status != "running" else None
             run["error"] = error
         thread.status = status
         thread.active_run_id = thread.latest_run_id if status == "running" else None

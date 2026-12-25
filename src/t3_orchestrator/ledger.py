@@ -10,7 +10,7 @@ import time
 from typing import Any, Iterator
 
 from t3_orchestrator.config import state_dir
-from t3_orchestrator.contracts import MAX_HIERARCHY_DEPTH, TaskContract, validate_contract
+from t3_orchestrator.contracts import MAX_HIERARCHY_DEPTH, RUNTIME_MODES, TaskContract, validate_contract
 from t3_orchestrator.dispatch_guard import digest
 from t3_orchestrator.protocol import ALL_KINDS, Envelope, EVIDENCE_RE
 from t3_orchestrator.workers import TASK
@@ -491,10 +491,9 @@ class TaskLedger:
         now: float | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Validate contract and depth, reserve initial launch attempt, and return (attempt, launch_payload)."""
-        valid_runtime_modes = ("approval-required", "auto-accept-edits", "auto", "full-access")
-        if runtime_mode not in valid_runtime_modes:
+        if runtime_mode not in RUNTIME_MODES:
             raise LedgerError(
-                f"invalid runtime_mode {runtime_mode!r}; expected one of {', '.join(valid_runtime_modes)}"
+                f"invalid runtime_mode {runtime_mode!r}; expected one of {', '.join(RUNTIME_MODES)}"
             )
         task = self.get_task(task_id)
         if task is None:
@@ -989,6 +988,14 @@ class TaskLedger:
                     (target_role,),
                 ).fetchall()
             return [self._row_to_wake(r) for r in rows]
+
+    def has_wake(self, incident_key: str, *, target_role: str) -> bool:
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM wakes WHERE incident_key=? AND target_role=? LIMIT 1",
+                (incident_key, target_role),
+            ).fetchone()
+            return row is not None
 
     def _row_to_wake(self, row: sqlite3.Row) -> dict[str, Any]:
         d = dict(row)

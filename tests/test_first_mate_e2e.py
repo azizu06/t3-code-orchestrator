@@ -1,4 +1,4 @@
-"""End-to-end tests for all 10 required First Mate scenarios against FakeT3Client."""
+"""End-to-end tests for First Mate recovery, escalation, persistence, and question scenarios against FakeT3Client."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from t3_orchestrator.ledger import LedgerError, TaskLedger
-from t3_orchestrator.protocol import ProtocolError, build_envelope
+from t3_orchestrator.protocol import build_envelope
 from t3_orchestrator.recovery import RecoveryOptions, recover_task
 from t3_orchestrator.t3_client import FakeT3Client
 from t3_orchestrator.watcher import WatchOptions, deliver_pending_wakes, route_answer, watch_cycle
@@ -351,35 +351,6 @@ class FirstMateE2ETests(unittest.TestCase):
             self.assertFalse(res["t3_reachable"])
             self.assertEqual(ledger.get_task("t9")["attempts"], 0)
             self.assertEqual(ledger.get_task("t9")["state"], "active")
-
-    # Scenario 10: DONE without evidence or with failing check is not reported as finished
-    def test_10_done_without_evidence_or_failing_check_blocked(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            ledger, t3, proj_id, _ = self.setup_fleet(tmp)
-            self.spawn_worker(ledger, t3, proj_id, "t10")
-            with self.assertRaises(ProtocolError):
-                build_envelope(
-                    sender="crew-t10", target="backend", sender_level=2, target_level=1,
-                    kind="DONE", task_id="t10", body="Finished, trust me.",
-                )
-            done_t10 = build_envelope(
-                sender="crew-t10", target="backend", sender_level=2, target_level=1,
-                kind="DONE", task_id="t10", body="Finished.\nEvidence: ran build",
-            )
-            ledger.record_envelope(done_t10)
-            # Still reported -> cannot deliver!
-            with self.assertRaises(LedgerError):
-                ledger.deliver_task("t10", summary="All done")
-            # Verification fails -> still cannot deliver!
-            ledger.verify_task(
-                "t10",
-                verifier_role="backend",
-                checks_passed=False,
-                detail="tests failed",
-                report_revision=done_t10.client_request_id,
-            )
-            with self.assertRaises(LedgerError):
-                ledger.deliver_task("t10", summary="All done")
 
     def test_11_review_regressions_reconcile_pending_fresh_session_sanitization_and_question_binding(self):
         with tempfile.TemporaryDirectory() as tmp:

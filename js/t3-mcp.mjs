@@ -43,7 +43,6 @@ export const REQUIRED_TOOLS = [
   't3_thread_interrupt',
   't3_pending_request',
 ];
-export const OPTIONAL_TOOLS = ['t3_thread_group'];
 const SCOPES = [
   'orchestration:read',
   'orchestration:operate',
@@ -566,11 +565,6 @@ async function verbCapabilities(flags) {
   return { ok: true, ...caps };
 }
 
-async function verbProjects(flags) {
-  const { session } = await verifiedSession(flags);
-  return { ok: true, projects: await liveProjects(session) };
-}
-
 async function verbProjectEnsure(flags) {
   const rootPath = need(flags, 'root');
   if (!path.isAbsolute(rootPath)) usage('--root must be an absolute path');
@@ -885,7 +879,6 @@ const VERBS = {
   login: verbLogin,
   status: verbStatus,
   capabilities: verbCapabilities,
-  projects: verbProjects,
   'project-ensure': verbProjectEnsure,
   threads: verbThreads,
   launch: verbLaunch,

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import unittest
 
+from t3_orchestrator.config import atomic_write_json
 from t3_orchestrator.t3_client import FakeT3Client
 from tests.first_mate_case import FirstMateCase, run_cli
 
@@ -418,6 +419,14 @@ class FirstMateCliTests(FirstMateCase):
         code, out, err = run_cli(["doctor", "--offline", "--json"], client=t3)
         self.assertEqual(code, 1)
         self.assertFalse(json.loads(out)["ok"])
+
+    def test_failed_json_write_keeps_the_old_file_and_leaves_no_temp_file(self):
+        target = self.tmp / "out" / "atomic.json"
+        atomic_write_json(target, {"ok": True})
+        with self.assertRaises(TypeError):
+            atomic_write_json(target, {"bad": object()})
+        self.assertEqual(json.loads(target.read_text(encoding="utf-8")), {"ok": True})
+        self.assertEqual(list(target.parent.iterdir()), [target])
 
 
 if __name__ == "__main__":

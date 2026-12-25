@@ -8,9 +8,8 @@ from pathlib import Path
 import subprocess
 import sys
 
-from t3_orchestrator.config import runs_dir
+from t3_orchestrator.config import atomic_write_json, runs_dir
 from t3_orchestrator.dispatch_guard import claim, digest, parent, replay, signature_for
-from t3_orchestrator.route_worker import save
 from t3_orchestrator.workers import TASK, UUID
 
 
@@ -127,7 +126,7 @@ def run(plan, execute=launch):
             if record is None or (record.exists() and json.loads(record.read_text()) != signature):
                 raise ValueError("busy or changed batch")
             if not record.exists():
-                save(record, signature)
+                atomic_write_json(record, signature)
             return schedule(plan, tasks, graph, execute)
     return schedule(plan, tasks, graph, execute)
 

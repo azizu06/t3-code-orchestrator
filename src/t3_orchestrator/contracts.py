@@ -7,6 +7,7 @@ from typing import Any
 EFFECT_LEVELS = ("none", "local", "external")
 DELIVERY_MODES = ("report", "branch", "pr")
 CHECK_KINDS = ("command", "file", "pr_green", "assertion")
+RUNTIME_MODES = ("approval-required", "auto-accept-edits", "auto", "full-access")
 MAX_HIERARCHY_DEPTH = 2  # 0 = first-mate, 1 = second-mate, 2 = crew-mate
 MAX_RETRY_LIMIT = 5
 

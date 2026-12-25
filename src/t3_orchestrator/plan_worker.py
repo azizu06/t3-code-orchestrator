@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 
-from t3_orchestrator.config import local_bin_dir, state_dir
+from t3_orchestrator.config import atomic_write_json, local_bin_dir, state_dir
 from t3_orchestrator.provider_cli import provider_cli, quota_command
 
 PLANS = ("grok", "agy")
@@ -188,9 +188,7 @@ def utc():
 
 
 def save(path: Path, value):
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as file:
-        json.dump(value, file)
-    os.replace(file.name, path)
+    atomic_write_json(path, value)
 
 
 def interrupted(_signum, _frame):

@@ -10,13 +10,13 @@ import subprocess
 from typing import Any
 
 from t3_orchestrator import ownership
-from t3_orchestrator.config import REPO_ROOT, config_dir, hierarchy_path, load_hierarchy
+from t3_orchestrator.config import REPO_ROOT, atomic_write_json, config_dir, hierarchy_path, load_hierarchy
+from t3_orchestrator.contracts import RUNTIME_MODES
 from t3_orchestrator.t3_client import T3Client, T3Error
 
 ROLES_SOURCE_DIR = REPO_ROOT / "roles"
 ROLE_FILES = ("first-mate.md", "second-mate.md", "crew-mate.md")
 ROLE_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
-RUNTIME_MODES = ("approval-required", "auto-accept-edits", "auto", "full-access")
 DEFAULT_RUNTIME_MODE = "approval-required"
 
 
@@ -123,21 +123,8 @@ def load_first_mate_config(*, strict: bool = True) -> dict[str, Any]:
     return merged
 
 
-def _write_json(path: Path, data: dict[str, Any], *, mode: int = 0o600) -> None:
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".{os.getpid()}.tmp")
-    fd = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, mode)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2, sort_keys=True)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(tmp, mode)
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink(missing_ok=True)
+def _write_json(path: Path, data: dict[str, Any]) -> None:
+    atomic_write_json(path, data, indent=2, sort_keys=True)
 
 
 def _node_version() -> tuple[int, int] | None:
