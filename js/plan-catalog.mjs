@@ -52,6 +52,19 @@ export function goalStatus(db, threadId) {
   return status;
 }
 
+export function failureClass(db, threadId, runId) {
+  const row = db
+    .prepare(
+      `
+    SELECT json_extract(payload_json,'$.failure.class') AS class
+    FROM orchestration_v2_projection_turn_items
+    WHERE thread_id=? AND run_id=? AND type='error' AND status='failed'
+    ORDER BY ordinal DESC LIMIT 1`,
+    )
+    .get(threadId, runId);
+  return typeof row?.class === 'string' ? row.class : null;
+}
+
 // Required fields must still exist even when they are null or false. T3
 // omits some optional fields on idle threads, including the background list.
 export function threadShape(thread) {

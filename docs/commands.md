@@ -9,7 +9,7 @@
 | `first-mate init` | Check requirements, preview opt-ins (dry run by default), install role files (`roles/*.md`), initialize `handoffs.sqlite` (`0600`), and optionally create or adopt Hub and Second Mate threads. Supports `--apply`, `--undo` (also removes any managed watcher schedule), `--install-schedule`, `--interactive`, `--runtime-mode`, and `--json`. |
 | `first-mate doctor` | Verify Python, Node, T3 CLI, config validity, role files, ledger `0600` permissions, watcher schedule status, single-owner switch arbitration, live T3 `/mcp` capability gate, thread bindings, and optional hook registration. |
 | `first-mate start --role <role>` | Rebuild session state for a fresh or restarted First Mate (`hub`) or Second Mate from disk and live T3 state (project root, bound roles, open tasks, unread reports with exact `--revision`, open questions with text, unresolved incidents, queued wakes). |
-| `first-mate status` | One-screen summary of T3 reachability, actual automation opt-in state (`OFF`, `ON (...)`, or `PAUSED`), repeating schedule status, tasks waiting on a person, in-flight work, and failed/blocked tasks. |
+| `first-mate status` | One-screen summary of T3 reachability, actual automation opt-in state (`OFF`, `ON (...)`, or `PAUSED`), repeating schedule status, tasks waiting on a person, in-flight work, and failed/blocked tasks. Also lists role threads and delegated Crew Mates that never entered the ledger, roles `plan-failover` cannot route, and a parallelism line (running Crew Mates, ready work, limiting factor). |
 | `first-mate task create` | Create a contracted task in `handoffs.sqlite` (validates `goal`, `done_when`, `allowed_scope`, `effects`, `delivery`, `retry_limit`, depth `<= 2`, and optional `approval_quote`). |
 | `first-mate task launch` | Assign a Second Mate task to its bound thread or launch a contracted Crew Mate thread (auto-resolves `project_id` from `first-mate.json` when omitted; gated by `opt_ins.create_threads`, default `runtime_mode: approval-required`). |
 | `first-mate task ack\|update\|ask\|blocked\|done\|fail` | Record typed protocol envelopes on the task. `done` requires at least one non-empty `Evidence:` line. |
@@ -31,7 +31,7 @@ All fourteen lower-level commands remain available and share config and state un
 | Command | Role |
 | --- | --- |
 | `agent-route` | Deterministic model and effort selection from task difficulty or three-axis score, plus `--pick` quota ranking and `--check-rules` / `--repair-rules`. |
-| `t3-delegate-guard` | Pre-tool hook for Claude Code, Codex, Devin, and `acp-mcp-call` shell calls. Validates targets, `T3-PIN` lines, policy exclusions, and fresh quota floors. |
+| `t3-delegate-guard` | Pre-tool hook for Claude Code, Codex, Devin, and `acp-mcp-call` shell calls. Validates targets, `T3-PIN` lines, policy exclusions, and fresh quota floors. `--hub-guard` applies the [Hub dispatch budget and sleep limit](operations.md#hub-dispatch-budget-and-sleep-limit). |
 | `plan-failover` | Quota rotation and single-shot limit recovery for managed Hub and Second Mate threads via the local T3 bundle (macOS). Supports `--dry-run`, `--watch-active`, and `--check-adapter`. |
 | `agent-dispatch` | Locked multi-plan CLI worker dispatcher with SHA-256 replay protection, exclusive resource leases, and single-slot Antigravity locking. |
 | `plan-worker` | Bounded Grok and Gemini CLI worker runner that strips metered API keys and writes checksummed receipts. Uses provider non-interactive approval flags, so only run scoped trusted tasks with it. |

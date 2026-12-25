@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { supports, goalStatus, threadShape, maySwitch, queueReport } from '../js/plan-catalog.mjs';
+import { supports, goalStatus, failureClass, threadShape, maySwitch, queueReport } from '../js/plan-catalog.mjs';
 
 const model = {
   id: 'example',
@@ -62,6 +62,15 @@ for (const status of ['active', 'paused', 'complete', 'usage_limited', 'blocked'
 }
 db.exec(`UPDATE orchestration_v2_projection_provider_threads SET payload_json='{"goal":{}}'`);
 assert.throws(() => goalStatus(db, 't'));
+db.exec(`CREATE TABLE orchestration_v2_projection_turn_items(thread_id,run_id,type,status,ordinal,payload_json);
+INSERT INTO orchestration_v2_projection_turn_items VALUES
+  ('t','r1','error','completed',1,'{"failure":{"class":"transport_error"}}'),
+  ('t','r1','error','failed',2,'{"failure":{"class":"usage_limit"}}'),
+  ('t','r2','error','failed',3,'{}');`);
+assert.equal(failureClass(db, 't', 'r1'), 'usage_limit');
+assert.equal(failureClass(db, 't', 'r2'), null);
+assert.equal(failureClass(db, 't', 'missing'), null);
+assert.equal(failureClass(db, 't', null), null);
 db.close();
 
 const ready = {

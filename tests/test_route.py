@@ -1,6 +1,8 @@
 """Tests for deterministic multi-plan routing and dispatch-rule repair."""
 from __future__ import annotations
 
+from collections import Counter
+from datetime import date
 import json
 import os
 from pathlib import Path
@@ -9,7 +11,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from t3_orchestrator import route
+from t3_orchestrator import plan_failover, route, route_rules
+from tests.test_plan_failover import make_snapshot, quota_payload
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples/config"
 
@@ -60,6 +63,46 @@ class RouteTests(unittest.TestCase):
         skip_map = {provider: reason for provider, _, reason in skipped}
         self.assertEqual(skip_map["codex"], "quota unavailable or stale")
         self.assertEqual(skip_map["claude"], "quota unavailable or stale")
+
+    def expire(self, provider, last):
+        path = self.cfg_dir / "dispatch-rules.json"
+        data = json.loads(path.read_text())
+        for rule in data["rules"]:
+            for use in rule["use"]:
+                if use["harness"] == provider:
+                    use["expires"] = last
+        path.write_text(json.dumps(data))
+
+    def test_plan_is_picked_through_its_last_day_and_never_after(self):
+        self.expire("grok", "2026-12-25")
+        quota = {"grok": {"all_products": {"effectivePercentRemaining": 90, "selection": {"spendPriority": 90}}}}
+        for today, expected in ((date(2026, 12, 25), ["grok"]), (date(2026, 12, 26), []), (date(2027, 1, 1), [])):
+            with self.subTest(today=today), patch.object(route_rules, "date", wraps=date) as clock:
+                clock.today.return_value = today
+                for tier in route.DIFFICULTIES:
+                    _, ranked, skipped = route.pick("engineering", difficulty=tier, quota=quota)
+                    self.assertEqual([row[0] for row in ranked], expected)
+                    if not expected:
+                        self.assertIn("plan ended 2026-12-25", [row[2] for row in skipped])
+                self.assertEqual(route.ended_providers(), set() if expected else {"grok"})
+
+    def test_invalid_expiry_date_is_rejected_with_the_last_valid_rules_kept(self):
+        cfg = route.load()
+        route.dispatch_table(cfg)
+        self.expire("grok", "next week")
+        with self.assertRaises(ValueError):
+            route.parse_rules(self.cfg_dir / "dispatch-rules.json", cfg)
+        self.assertNotIn("expires", route.dispatch_table(cfg)["medium"]["grok"])
+        self.assertEqual(route.ended_providers(), set())
+
+    def test_plan_failover_leaves_and_never_picks_an_ended_plan(self):
+        now = 1_700_000_000
+        payload = quota_payload(now, {lane: 90 for lane in plan_failover.PLANS})
+        plans = plan_failover.quotas(payload, now, ended={"grok"})
+        self.assertEqual(plans["grok"].reason("grok", False), "plan ended")
+        lane, reason, _ = plan_failover.choose("ops", make_snapshot("grok"), {}, plans, Counter(), "claude", now)
+        self.assertNotEqual(lane, "grok")
+        self.assertEqual(reason, "plan ended")
 
     def test_broken_rules_fallback_and_repair(self):
         cfg = route.load()
