@@ -177,8 +177,10 @@ def run_cycle(t3, ids, enabled, plans_for, state, save, now, apply, still_enable
                 errors = True
                 continue
             if destination and (destination != lane or reason == "lane options missing"):
-                target = PLANS[destination].selection(name == "hub")
                 old = snapshot["selection"]
+                target = (
+                    lane_selection(name, old) if destination == lane else PLANS[destination].selection(name == "hub")
+                )
                 key = event_key(name, now, fingerprint(old), fingerprint(target))
                 line = (
                     f"[plan-failover] {name} {old['instanceId']}/{old['model']} -> "

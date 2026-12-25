@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import closing
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -42,9 +43,10 @@ HELPERS = {
 REDIRECT = re.compile(r"1?>{1,2}(?P<target>[^&\s]\S*)?")
 UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 DURATION = re.compile(r"(\d+(?:\.\d+)?|\.\d+)([smhd]?)")
-CODE_SLEEP = re.compile(r"\b(?:time|asyncio)\.sleep\(\s*(\d+(?:\.\d+)?)\s*\)")
-TIMER_TOOL = re.compile(r"(?:^|[_ ])(?:schedule|schedulewakeup|sleep|timer)$", re.I)
-TIMER_SECONDS = {"durationseconds", "delayseconds", "seconds"}
+NUMBER = r"(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d+)?"
+CODE_SLEEP = re.compile(rf"\bsleep\(\s*(?:delay\s*=\s*)?({NUMBER}(?:\s*\*\s*{NUMBER})*)\s*[,)]")
+TIMER_TOOL = re.compile(r"(?:^|[_. ])(?:schedule|schedulewakeup|sleep|timer|wait|wait_agent)$", re.I)
+TIMER_KEY = re.compile(r"(?:duration|delay|timeout)?(?:(?P<ms>ms|milliseconds)|seconds)")
 
 
 def budget(policy):
@@ -117,13 +119,15 @@ def sleep_seconds(name, args, scanner=shell_commands):
                 waits.append(sum(float(part[1]) * UNITS[part[2]] for part in parts if part))
                 waits.extend(float("inf") for word in words if word == "infinity")
             elif executable.startswith("python"):
-                waits.extend(float(value) for value in CODE_SLEEP.findall("\n".join([*words, *heredocs])))
+                waits.extend(
+                    math.prod(float(factor) for factor in product.replace("_", "").split("*"))
+                    for product in CODE_SLEEP.findall("\n".join([*words, *heredocs]))
+                )
     elif TIMER_TOOL.search(name):
-        waits.extend(
-            float(value)
-            for key, value in args.items()
-            if key.lower() in TIMER_SECONDS and type(value) in (int, float)
-        )
+        for key, value in args.items():
+            unit = TIMER_KEY.fullmatch(key.lower().replace("_", ""))
+            if unit and type(value) in (int, float):
+                waits.append(value / 1000 if unit["ms"] else float(value))
     return max(waits)
 
 
@@ -200,14 +204,13 @@ def grant_override(reason, policy, root, caller):
         raise ValueError("give a reason of at least three words")
 
     def extend(state):
+        append(
+            root / "hub-overrides.jsonl",
+            dict(at=int(time.time()), message=state["message"], count=state["count"], reason=reason),
+        )
         state["extra"] += limits[1]
 
-    state = update_count(root, last_user_message(caller), extend)
-    append(
-        root / "hub-overrides.jsonl",
-        dict(at=int(time.time()), message=state["message"], count=state["count"], reason=reason),
-    )
-    return state
+    return update_count(root, last_user_message(caller), extend)
 
 
 def check(name, args, caller, policy, root, nested=False):

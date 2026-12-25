@@ -24,5 +24,5 @@
 - A Hub model picked by hand, or a Hub first seen on anything other than the preferred Claude model, is not moved for running low. It moves when the plan is exhausted or signed out, when a turn stops on a limit, or when a Grok plan runs low.
 - A thread that was just switched has a 30 minute cooldown before moving back to a preferred plan.
 - `--watch-active` keeps checking for up to 20 minutes while a turn on a spent plan is still running, so a turn that dies between scheduled runs is moved and continued once.
-- A non-hub thread on a lane's model with no effort option is set to that lane's options when idle. `first-mate status` and `first-mate doctor` name every role `plan-failover` cannot route.
+- A non-hub thread on a lane's model with no effort option gets that lane's missing options when idle; options already set are kept. `first-mate status` and `first-mate doctor` name every role `plan-failover` cannot route.
 - `t3-delegate-guard --hub-guard` sees only providers that run pre-tool hooks. Antigravity threads in T3 have none, so their timers and calls are not checked.

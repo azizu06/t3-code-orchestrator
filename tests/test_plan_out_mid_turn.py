@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from t3_orchestrator import plan_failover as pf
+from t3_orchestrator.plan_choice import fingerprint
 from tests.test_plan_failover import IDS, FakeT3, make_snapshot, quota_payload
 
 ANTIGRAVITY_LIMIT = "You have reached your Antigravity quota for this period."
@@ -166,11 +167,25 @@ class PlanOutTests(unittest.TestCase):
                 t3 = CatalogT3({"hub": hub, "backend": without_options(lane, drop)})
                 healthy, state, _ = self.cycle(t3, levels)
                 self.assertTrue(healthy)
-                self.assertEqual(t3.snapshots["backend"]["selection"], pf.PLANS[lane].selection(False))
+                repaired = t3.snapshots["backend"]["selection"]
+                self.assertEqual(fingerprint(repaired), fingerprint(pf.PLANS[lane].selection(False)))
                 self.assertNotIn("unroutable", state["threads"]["backend"])
                 t3.calls.clear()
                 self.cycle(t3, levels, state)
                 self.assertFalse(any(op == "configure" for _, op, _ in t3.calls))
+
+    def test_repair_keeps_the_options_a_mate_already_has(self):
+        levels = {"claude": 70, "devin": 0, "codex": 80, "agy": 80, "grok": 0}
+        backend = without_options("codex", "reasoningEffort")
+        backend["selection"]["options"] = [{"id": "serviceTier", "value": "fast"}]
+        t3 = CatalogT3({"hub": make_snapshot("claude", hub=True), "backend": backend})
+        healthy, state, _ = self.cycle(t3, levels)
+        self.assertTrue(healthy)
+        options = {row["id"]: row["value"] for row in t3.snapshots["backend"]["selection"]["options"]}
+        self.assertEqual(options, {"serviceTier": "fast", "reasoningEffort": "medium"})
+        t3.calls.clear()
+        self.cycle(t3, levels, state)
+        self.assertFalse(any(op == "configure" for _, op, _ in t3.calls))
 
     def test_missing_effort_keeps_failover_for_a_busy_mate_and_leaves_its_turn_alone(self):
         levels = {"claude": 70, "devin": 0, "codex": 80, "agy": 80, "grok": 0}

@@ -1,6 +1,8 @@
 """Hub dispatch budget, sleep limit, and proof that other mates are left alone."""
 from __future__ import annotations
 
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -164,6 +166,21 @@ class HubGuardTests(unittest.TestCase):
         self.message("m2", "user", "web", 2)
         self.assertEqual([self.call()[0] for _ in range(4)], ["pass", "warn", "warn", "deny"])
 
+    def test_override_that_cannot_be_logged_grants_nothing(self):
+        for _ in range(3):
+            self.call()
+        self.assertEqual(self.call()[0], "deny")
+        log = self.root / "state/t3-delegate-guard/hub-overrides.jsonl"
+        log.mkdir()
+        with patch.dict(os.environ, {"T3CODE_THREAD_ID": HUB}), redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(guard.hub_override("one line fix here"), 1)
+        self.assertIn("override refused", err.getvalue())
+        self.assertEqual(self.call()[0], "deny")
+        log.rmdir()
+        with patch.dict(os.environ, {"T3CODE_THREAD_ID": HUB}), redirect_stdout(io.StringIO()):
+            self.assertEqual(guard.hub_override("one line fix here"), 0)
+        self.assertEqual([self.call()[0] for _ in range(4)], ["warn", "warn", "warn", "deny"])
+
     def test_long_sleeps_are_rejected_for_every_mate(self):
         long_waits = [
             ("Bash", {"command": "sleep 43200"}),
@@ -173,6 +190,13 @@ class HubGuardTests(unittest.TestCase):
             ("Bash", {"command": "python3 -c 'import time; time.sleep(43200)'"}),
             ("schedule", {"DurationSeconds": 43200, "Prompt": "audit"}),
             ("ScheduleWakeup", {"delaySeconds": 3600}),
+            ("clock__sleep", {"duration_ms": 601000}),
+            ("mcp__clock__sleep", {"durationMs": 601000}),
+            ("wait_agent", {"timeout_ms": 601000}),
+            ("Bash", {"command": 'python3 -c "import time; time.sleep(1_200)"'}),
+            ("Bash", {"command": "python3 -c 'time.sleep(1__0)'; sleep 43200"}),
+            ("Bash", {"command": "python3 - <<'E'\nfrom time import sleep\nsleep(1.2e3)\nE"}),
+            ("Bash", {"command": "python3 -c 'import asyncio; asyncio.run(asyncio.sleep(20 * 60))'"}),
         ]
         for thread in (HUB, MATE, CREW):
             for name, args in long_waits:
@@ -185,6 +209,10 @@ class HubGuardTests(unittest.TestCase):
             ("Bash", {"command": "for i in 1 2 3; do sleep 15; done"}),
             ("Bash", {"command": "echo 'sleep 43200'"}),
             ("mcp__t3-code__schedule_task", {"seconds": 43200}),
+            ("clock__sleep", {"duration_ms": 600000}),
+            ("wait_agent", {"timeout_ms": 600000}),
+            ("Bash", {"command": "python3 -c 'import time; time.sleep(6_00)'"}),
+            ("Bash", {"command": "ls", "timeout_ms": 601000}),
         ):
             with self.subTest(args=args):
                 self.assertEqual(self.call({"tool_name": name, "tool_input": args}, MATE), ("pass", ""))
