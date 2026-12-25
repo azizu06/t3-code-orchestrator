@@ -1,0 +1,11 @@
+{
+  "name": "motion",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npx --yes hyperframes@0.10.58 preview",
+    "check": "npx --yes hyperframes@0.10.58 check",
+    "render": "npx --yes hyperframes@0.10.58 render",
+    "share": "npx --yes hyperframes@0.10.58 share"
+  }
+}
