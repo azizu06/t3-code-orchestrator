@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=720, height=600" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 720px; height: 600px; overflow: hidden; background: #0f1220; }
+      #root { position: relative; width: 100%; height: 100%; color: #eef0fa; font-family: "Inter", sans-serif; }
+      #scene { position: absolute; inset: 0; }
+      .row { position: absolute; left: 32px; width: 656px; height: 128px; background: #191d30;
+             border: 2px solid #333a57; border-radius: 18px; }
+      #hub { top: 62px; }
+      #backend { top: 314px; }
+      .name { position: absolute; left: 28px; top: 16px; font-size: 40px; font-weight: 700; }
+      .role { position: absolute; left: 28px; top: 78px; font-size: 26px; color: #a7aec8; }
+      .plan { position: absolute; right: 24px; top: 11px; width: 300px; height: 102px; background: #0f1220;
+              border: 2px solid #4fd1a1; border-radius: 14px; padding: 16px 20px; }
+      .plan b { font-size: 32px; font-weight: 700; }
+      .plan i { position: absolute; right: 20px; top: 16px; font-style: normal; font-size: 32px; font-weight: 800; color: #4fd1a1; }
+      .track { position: absolute; left: 20px; right: 20px; bottom: 18px; height: 14px; border-radius: 7px; background: #333a57; }
+      .fill { display: block; height: 100%; border-radius: 7px; background: #4fd1a1; transform-origin: left center; }
+      #old { border-color: #ff8a70; }
+      #old i { color: #ff8a70; }
+      #old .fill { background: #ff8a70; }
+      .ticket { position: absolute; left: 118px; width: 484px; top: 209px; height: 86px; border-radius: 14px;
+                border: 3px solid #9d8fff; background: #23274a; padding: 6px 22px;
+                font-family: "JetBrains Mono", monospace; font-size: 27px; line-height: 34px; }
+      .ticket b { color: #9d8fff; font-weight: 700; }
+      #done { border-color: #4fd1a1; background: #17322e; }
+      #done b { color: #4fd1a1; }
+      .caption { position: absolute; left: 20px; right: 20px; top: 478px; text-align: center; font-size: 32px; font-weight: 700; line-height: 42px; }
+      #label { position: absolute; right: 32px; top: 24px; font-size: 24px; color: #a7aec8; }
+      #title { position: absolute; left: 32px; top: 22px; font-size: 26px; font-weight: 700; color: #a7aec8; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="14.5" data-width="720" data-height="600">
+      <div id="scene" class="clip" data-start="0" data-duration="14.5" data-track-index="0">
+        <div id="title">Your agent team</div>
+        <div id="label">Illustration</div>
+        <div id="hub" class="row">
+          <div class="name">Hub</div><div class="role">gives out work</div>
+          <div id="old" class="plan"><b>Claude</b><i id="p31">31%</i><i id="p6">6%</i><div class="track"><span id="oldfill" class="fill"></span></div></div>
+          <div id="new" class="plan"><b>Devin</b><i>88%</i><div class="track"><span class="fill" style="transform: scaleX(0.88)"></span></div></div>
+        </div>
+        <div id="backend" class="row">
+          <div class="name">backend</div><div class="role">does the work</div>
+          <div class="plan"><b>Codex</b><i>71%</i><div class="track"><span class="fill" style="transform: scaleX(0.71)"></span></div></div>
+        </div>
+        <div id="task" class="ticket"><b>TASK</b> checkout-bug<br />Fix the double charge</div>
+        <div id="done" class="ticket"><b>DONE</b> checkout-bug<br />Evidence: 42 tests pass</div>
+        <div id="c1" class="caption">Your agents are working</div>
+        <div id="c2" class="caption">The Hub's plan is running low</div>
+        <div id="c3" class="caption">Between turns, plan-failover<br />switches it to another plan</div>
+        <div id="c4" class="caption">The Hub hands out<br />the next task</div>
+        <div id="c5" class="caption">It comes back with evidence</div>
+      </div>
+    </div>
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const show = (id, at) => tl.to(id, { opacity: 1, duration: 0.3 }, at);
+      const hide = (id, at) => tl.to(id, { opacity: 0, duration: 0.3 }, at);
+      gsap.set("#p6, #new, #task, #done, #c2, #c3, #c4, #c5", { opacity: 0 });
+      gsap.set("#oldfill", { scaleX: 0.31 });
+      tl.to("#oldfill", { scaleX: 0.06, duration: 1.4, ease: "power1.in" }, 1.4);
+      hide("#p31", 2.4); show("#p6", 2.6);
+      hide("#c1", 1.9); show("#c2", 2.2);
+      hide("#c2", 4.1); show("#c3", 4.4);
+      hide("#old", 4.6); show("#new", 4.9);
+      tl.fromTo("#hub", { scale: 1 }, { scale: 1.04, duration: 0.25, yoyo: true, repeat: 1 }, 4.9);
+      hide("#c3", 7.7); show("#c4", 8.0);
+      show("#task", 8.0);
+      tl.fromTo("#task", { y: -10 }, { y: 10, duration: 1.2, ease: "power2.inOut" }, 8.2);
+      hide("#task", 10.4);
+      hide("#c4", 10.5); show("#c5", 10.8);
+      show("#done", 10.7);
+      tl.fromTo("#done", { y: 10 }, { y: -10, duration: 1.0, ease: "power2.inOut" }, 10.9);
+      // Return to the first frame so the loop has no jump.
+      hide("#done", 13.8); hide("#c5", 13.8); hide("#new", 13.8);
+      show("#old", 14.1); show("#p31", 14.1); show("#c1", 14.1);
+      tl.set("#p6", { opacity: 0 }, 13.8);
+      tl.set("#oldfill", { scaleX: 0.31 }, 13.8);
+      tl.to({}, { duration: 0.1 }, 14.4);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>

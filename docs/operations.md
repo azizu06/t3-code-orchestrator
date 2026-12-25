@@ -1,37 +1,6 @@
-# Running it live
+# Operations
 
-Before running live T3 commands:
-
-1. Replace the placeholder thread, group, and project IDs in `~/.config/t3-orchestrator/hierarchy.json`, `hub-deliver.json`, and `routine-group.json` with your real IDs from T3 Code.
-2. Put a `quota-axi` executable on `PATH`. The [quota contract](quota-axi.md) shows the JSON it has to print.
-
-Bind the machine that is allowed to run scheduled jobs and automatic delivery:
-
-```sh
-routine-host bind
-routine-host status
-```
-
-Run a dry check on your routing and T3 bindings before turning automation on:
-
-```sh
-agent-route --kind review --difficulty medium
-plan-failover --check-adapter
-plan-failover --dry-run
-mate-status
-```
-
-Turn on unattended model rotation only after `plan-failover --dry-run` matches what you expect:
-
-```sh
-mkdir -p ~/.config/t3-orchestrator/plan-failover
-touch ~/.config/t3-orchestrator/plan-failover/enable-mates
-touch ~/.config/t3-orchestrator/plan-failover/enable-hub
-```
-
-To run unattended checks continuously, schedule `plan-failover --watch-active` every two minutes, `mate-status --check` every minute, and `t3-hub-deliver --scan-inbox` every few minutes with `launchd` on macOS or cron on Linux.
-
-To pause automatic switching at any time, run `touch ~/.config/t3-orchestrator/plan-failover/disabled`. To pause Hub report delivery, run `touch ~/.local/state/t3-orchestrator/t3-hub-deliver/hold`.
+Installing, configuring, dry runs, live switching, scheduling and rollback are all in [AGENTS.md](../AGENTS.md).
 
 ## Delegation hook
 
