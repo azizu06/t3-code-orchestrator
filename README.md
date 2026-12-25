@@ -1,21 +1,21 @@
 # t3-code-orchestrator
 
-**Keep a team of T3 Code agents working when a subscription plan runs out.**
+**Plan switching, tracked handoffs, monitoring and guardrails for a team of T3 Code agents.**
 
 [![CI status](https://github.com/azizu06/t3-code-orchestrator/actions/workflows/ci.yml/badge.svg)](https://github.com/azizu06/t3-code-orchestrator/actions/workflows/ci.yml)
 
-Local scripts that run beside T3 Code. They move an agent thread to a plan with quota left, keep a record of who owns each task and show what needs you. Routing, switching and monitoring make no model calls of their own.
+Local scripts that run beside T3 Code. They pick and switch plans across your subscriptions, record handoffs between your Hub and Second Mates, watch for stuck or failed work, and guard delegation and recurring jobs. Routing, switching and monitoring make no model calls of their own.
 
-<img alt="Illustration: each agent thread is a line. The Hub's Claude plan runs low, plan-failover moves it to Devin, the Hub hands backend a task, and it comes back done with 42 tests passing." src="docs/assets/demo-loop.gif" width="720">
+<img alt="Illustration: each agent thread is a line. The Hub's Claude plan runs low, plan-failover moves it to Devin, the Hub hands backend a task, and it comes back done with 42 tests passing." src="docs/assets/demo-loop.svg" width="720">
 
-<sub>Illustration. <a href="docs/assets/demo-loop.mp4">MP4</a></sub>
+<sub>Illustration.</sub>
 
 ## What it does
 
-- **`plan-failover`** moves your Hub and team threads off a plan that is low or out, between turns. You [turn it on](AGENTS.md#5-turn-on-live-switching) after a dry run.
-- **`agent-route --pick`** ranks eligible plans for a job and shows the quota left on each.
-- **`mate-message`** records each handoff. A task only counts as done with an `Evidence:` line.
-- **`mate-status`** flags open questions, failed turns and lost reports.
+- **Picks and switches plans.** `agent-route --pick` ranks eligible plans for a job by quota and spend priority. `plan-failover` moves your Hub and listed Second Mate threads off a plan that is low or out, between turns, once you [turn it on](AGENTS.md#5-turn-on-live-switching). Automatic switching covers only the Hub and Second Mate roles you list; workers get a plan picked when they start.
+- **Tracks the hierarchy and handoffs.** `mate-message` builds handoff envelopes and logs each task in SQLite; a task only counts as done with an `Evidence:` line. The scripts track the hierarchy, they do not create the agents or make decisions for the Hub.
+- **Watches for stuck, failed or unreported work.** `mate-status` flags open questions, stalls, failed turns and lost reports. `mate-recovery` lists failed workers and links a verified replacement; it never restarts or dispatches them. `t3-hub-deliver` spools and batches Hub reports around quiet windows.
+- **Guards delegation and recurring jobs.** `t3-delegate-guard` rejects delegations to excluded models or plans under their floor. `routine-host`, `routine-owners` and `routine-group` bind scheduled jobs to one machine, check for duplicate owners and group routine threads.
 
 ## Quick start
 
@@ -112,10 +112,10 @@ The [handoff sequence](docs/commands.md#a-handoff) shows how a task goes out and
 ```sh
 python3 tests/run_all.py
 sh scripts/demo/record.sh    # terminal recording, needs vhs
-sh scripts/motion.sh         # animation and social image, needs Node, ffmpeg, rsvg-convert
+sh scripts/motion.sh         # social preview image, needs rsvg-convert
 ```
 
-Tests run under a temporary `HOME` with invented data. The animation source is [`motion/index.html`](motion/index.html), built with [HyperFrames](https://github.com/heygen-com/hyperframes). More: [commands](docs/commands.md), [operations](docs/operations.md).
+Tests run under a temporary `HOME` with invented data. The hero animation is a self-contained SVG in [`docs/assets/demo-loop.svg`](docs/assets/demo-loop.svg). More: [commands](docs/commands.md), [operations](docs/operations.md).
 
 ---
 
