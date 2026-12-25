@@ -7,4 +7,4 @@ trap 'rm -rf "$DEMO"' EXIT
 python3 "$REPO/scripts/demo/fixtures.py" "$DEMO"
 cd "$REPO"
 env -i PATH="$DEMO/bin:$REPO/bin:$PATH" HOME="$DEMO" TERM=xterm-256color LANG=en_US.UTF-8 \
-  PLAN_FAILOVER_T3_APP="$DEMO/T3Demo.app" vhs scripts/demo/demo.tape
+  vhs scripts/demo/demo.tape

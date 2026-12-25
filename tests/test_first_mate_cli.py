@@ -561,10 +561,17 @@ class FirstMateCliTests(unittest.TestCase):
         )
         self.assertTrue(first_mate._file_registers_delegate_guard(fake_settings))
 
-        # 4. first-mate incidents CLI shows cleared incidents
+        # 4. first-mate incidents CLI shows cleared incidents, and watch --report-only sends nothing to T3
         code, out, err = run_cli(["incidents", "--json"])
         self.assertEqual(code, 0, err)
         self.assertIsInstance(json.loads(out), list)
+
+        sends_before = len(t3.send_log)
+        code, out, err = run_cli(["watch", "--report-only"], client=t3)
+        self.assertEqual(code, 0, err)
+        w_rep = json.loads(out)
+        self.assertEqual(w_rep["wakes"]["sent"], [])
+        self.assertEqual(len(t3.send_log), sends_before)
 
 
 if __name__ == "__main__":

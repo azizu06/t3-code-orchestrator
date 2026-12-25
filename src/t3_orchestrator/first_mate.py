@@ -1297,7 +1297,7 @@ def cmd_watch(args: argparse.Namespace, client: T3Client | None = None) -> int:
         stuck_after_secs=float(wcfg.get("stuck_after_secs", 1800)),
         review_reminder_secs=float(wcfg.get("review_reminder_secs", 1800)),
         pause_file=wcfg.get("pause_file"),
-        deliver_wakes=not args.no_deliver,
+        deliver_wakes=(not report_only) and (not args.no_deliver),
     )
     ledger = TaskLedger(default_ledger_root())
     t3 = client or McpT3Client()

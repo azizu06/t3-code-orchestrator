@@ -1,29 +1,19 @@
 #!/usr/bin/env python3
 """Build a throwaway HOME with invented data for the README demo.
 
-The commands in the recording are the real ones. Only their two outside inputs are
-stand-ins: a quota-axi that prints invented plan levels, and a T3 app bundle that
-answers thread reads with invented threads.
+The commands in the recording are the real ones. Only their outside inputs are
+stand-ins: an invented quota-axi script and an invented local task ledger.
 """
 import json
 from pathlib import Path
 import shutil
-import sqlite3
 import sys
 
 REPO = Path(__file__).resolve().parents[2]
-ROLES = {
-    "hub": "mcp:00000000-0000-4000-8000-000000000001",
-    "backend": "mcp:launch:" + "1" * 64,
-    "frontend": "mcp:launch:" + "2" * 64,
-    "ops": "mcp:launch:" + "3" * 64,
-}
-SELECTIONS = {
-    "hub": ("claudeAgent", "claude-opus-5-6", {"effort": "medium"}),
-    "backend": ("claudeAgent", "claude-sonnet-5-6", {"effort": "medium"}),
-    "frontend": ("codex", "gpt-6.2-sol", {"reasoningEffort": "medium", "serviceTier": "default"}),
-    "ops": ("acpRegistry_devin", "claude-opus-5-6-medium", {"thought_level": "medium", "speed": "standard"}),
-}
+sys.path.insert(0, str(REPO / "src"))
+
+from t3_orchestrator.ledger import TaskLedger  # noqa: E402
+from t3_orchestrator.protocol import build_envelope  # noqa: E402
 
 QUOTA = r'''#!/usr/bin/env python3
 import json, time
@@ -47,38 +37,6 @@ for name, scope, percent, priority, hours in (
 print(json.dumps({"generatedAt": iso(now), "providers": providers}))
 '''
 
-T3 = r'''#!/usr/bin/env python3
-import json, sys
-from pathlib import Path
-request = json.load(sys.stdin)
-threads = json.loads((Path(__file__).parent / "threads.json").read_text())
-if request["operation"] == "catalog":
-    print(json.dumps({"allowed": [True] * len(request["targets"])}))
-elif request["operation"] == "read":
-    print(json.dumps(threads[request["threadId"]]))
-else:
-    sys.exit("the demo stand-in only reads")
-'''
-
-SCHEMA = """
-CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, title TEXT, project_id TEXT,
-    provider_instance_id TEXT, active_provider_thread_id TEXT, payload_json TEXT, created_at TEXT,
-    archived_at TEXT, deleted_at TEXT);
-CREATE TABLE orchestration_v2_projection_provider_threads(thread_id TEXT, provider_thread_id TEXT,
-    driver TEXT, status TEXT, payload_json TEXT);
-CREATE TABLE orchestration_v2_projection_runs(thread_id TEXT, run_id TEXT, ordinal INTEGER, status TEXT,
-    provider_instance_id TEXT, requested_at TEXT, payload_json TEXT);
-CREATE TABLE orchestration_v2_projection_run_attempts(thread_id TEXT, run_id TEXT,
-    attempt_ordinal INTEGER, status TEXT);
-CREATE TABLE orchestration_v2_projection_runtime_requests(thread_id TEXT, status TEXT);
-CREATE TABLE orchestration_v2_projection_subagents(thread_id TEXT, child_thread_id TEXT, subagent_id TEXT,
-    provider_instance_id TEXT, status TEXT, completion_delivery_state TEXT, origin TEXT, started_at TEXT,
-    completed_at TEXT, updated_at TEXT, payload_json TEXT);
-CREATE TABLE orchestration_v2_projection_messages(thread_id TEXT, message_id TEXT, run_id TEXT, role TEXT,
-    streaming INTEGER, created_at TEXT, payload_json TEXT);
-CREATE TABLE scheduled_tasks(thread_id TEXT, project_id TEXT, title TEXT, thread_mode TEXT);
-"""
-
 
 def executable(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -91,37 +49,62 @@ def main(home):
     config = home / ".config/t3-orchestrator"
     shutil.copytree(REPO / "examples/config", config, dirs_exist_ok=True)
     executable(home / "bin/quota-axi", QUOTA)
-    app = home / "T3Demo.app/Contents/MacOS"
-    executable(app / "T3Demo", T3)
 
-    hierarchy = json.loads((config / "hierarchy.json").read_text())
-    database = home / ".t3/userdata/statev2.sqlite"
-    database.parent.mkdir(parents=True, exist_ok=True)
-    database.unlink(missing_ok=True)
-    db = sqlite3.connect(database)
-    db.executescript(SCHEMA)
-    threads = {}
-    for role, ident in ROLES.items():
-        instance, model, options = SELECTIONS[role]
-        selection = {"instanceId": instance, "model": model,
-                     "options": [{"id": k, "value": v} for k, v in options.items()]}
-        db.execute("INSERT INTO orchestration_v2_projection_threads VALUES (?,?,?,?,?,?,?,?,?)",
-                   (ident, role, "demo", instance, None,
-                    json.dumps({"modelSelection": selection, "group": {"id": hierarchy["group"]["id"]}}),
-                    "2026-01-01T00:00:00Z", None, None))
-        db.execute("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,?,?,?,?,?)",
-                   (ident, "run-1", 1, "completed", instance, "2026-01-01T00:00:00Z", "{}"))
-        threads[ident] = {
-            "thread": {"status": "completed", "activeRunId": None, "latestRunId": "run-1",
-                       "pendingRequestCount": 0, "pendingBackgroundTasks": []},
-            "selection": selection,
-            "latestRun": {"runId": "run-1", "status": "completed", "providerInstanceId": instance},
-            "goalStatus": None,
-            "error": "",
-        }
-    db.commit()
-    db.close()
-    (app / "threads.json").write_text(json.dumps(threads))
+    ledger = TaskLedger(home / ".local/state/t3-orchestrator/mate-audit")
+    ledger.create_task(
+        task_id="checkout-bug",
+        owner_role="crew-checkout",
+        parent_role="backend",
+        level="crew-mate",
+        contract={
+            "goal": "Fix retry backoff on checkout webhook",
+            "done_when": [{"kind": "command", "value": "pytest tests/test_checkout.py"}],
+            "allowed_scope": ["src/checkout.py", "tests/"],
+            "effects": "local",
+            "delivery": "pr",
+            "retry_limit": 2,
+        },
+    )
+    ledger.bind_thread("checkout-bug", thread_id="mcp:demo-t1", provider_instance="codex", model="gpt-6.2-sol")
+    ledger.record_envelope(
+        build_envelope(
+            sender="backend", target="crew-checkout", sender_level=1, target_level=2,
+            kind="TASK", task_id="checkout-bug", body="Fix retry backoff",
+        )
+    )
+    ledger.record_envelope(
+        build_envelope(
+            sender="crew-checkout", target="backend", sender_level=2, target_level=1,
+            kind="ACK", task_id="checkout-bug", body="Started",
+        )
+    )
+
+    ledger.create_task(
+        task_id="billing-export",
+        owner_role="crew-billing",
+        parent_role="ops",
+        level="crew-mate",
+        contract={
+            "goal": "Approve S3 export bucket name",
+            "done_when": [{"kind": "assertion", "value": "Bucket confirmed"}],
+            "allowed_scope": ["infra/"],
+            "effects": "external",
+            "delivery": "report",
+            "retry_limit": 1,
+        },
+    )
+    ledger.record_envelope(
+        build_envelope(
+            sender="ops", target="crew-billing", sender_level=1, target_level=2,
+            kind="TASK", task_id="billing-export", body="Check bucket name",
+        )
+    )
+    ledger.record_envelope(
+        build_envelope(
+            sender="crew-billing", target="ops", sender_level=2, target_level=1,
+            kind="ASK", task_id="billing-export", body="Use prod-archive-2026?",
+        )
+    )
 
 
 if __name__ == "__main__":

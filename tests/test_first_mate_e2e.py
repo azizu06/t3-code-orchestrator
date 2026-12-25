@@ -648,6 +648,20 @@ class FirstMateE2ETests(unittest.TestCase):
             self.assertIn("task=t12-ap1", ap_msg)
             self.assertIn("task=t12-ap2", ap_msg)
 
+            # Replacement falls back to approval-required (never full-access) when old thread has no runtimeMode
+            wt_rm = self.spawn_worker(ledger, t3, proj_id, "t12-rm", retry_limit=2)
+            t3.threads[wt_rm].runtime_mode = ""
+            t3.threads[wt_rm].refuse_configure = True
+            t3.simulate_run_result(wt_rm, "failed", error="429 quota exceeded")
+            rep_rm = recover_task(
+                ledger, t3, "t12-rm",
+                opts=RecoveryOptions(auto_plan_switch=True, auto_replace=True),
+                apply=True,
+                now=1300.0,
+            )
+            self.assertEqual(rep_rm["action"], "replaced")
+            self.assertEqual(t3.threads[rep_rm["thread_id"]].runtime_mode, "approval-required")
+
 
 if __name__ == "__main__":
     unittest.main()

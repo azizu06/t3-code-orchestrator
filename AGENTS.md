@@ -1,30 +1,31 @@
 # Setup guide for agents
 
-Follow this to install, check and, only if your user says yes, run `t3-code-orchestrator`. Steps 1 to 4 change no thread, schedule or hook: they add links and configs under your user's home, and the dry runs read quota and threads. Step 5 changes how your user's agents behave.
+Follow these steps in order to install, verify and, with your user's approval, enable `t3-code-orchestrator`. Steps 1 to 3 modify no T3 threads, schedules or hooks. Steps 4 and 5 change live T3 threads and automation.
 
 ## Ask your user first
 
-Get a clear yes for each of these, one at a time:
+Get an explicit yes for each action before running it:
 
-- passing `--force` to `install.sh`, which replaces existing commands of the same name
-- running `routine-host bind`
-- creating any `launchd`, cron or other scheduled job
-- creating `enable-hub` or `enable-mates`, which turns on live model switching
-- editing `~/.claude/settings.json`, `~/.codex/hooks.json` or any other hook file
-- sending a handoff, or running `t3-hub-deliver` without `--dry-run`
+- passing `--force` to `install.sh` or `first-mate init`
+- running `node js/t3-mcp.mjs login` to pair a local T3 `/mcp` token
+- passing `--create-threads` to `first-mate init --apply`
+- setting `--runtime-mode full-access` (default is `approval-required`)
+- turning on `--enable-watcher`, `--enable-auto-continue`, `--enable-auto-plan-switch`, or `--enable-auto-replace`
+- creating any `launchd` or cron schedule, or running `routine-host bind`
+- editing `~/.claude/settings.json`, `~/.codex/hooks.json` or any hook file
+- creating `enable-hub` or `enable-mates` for `plan-failover`, or running `t3-hub-deliver` without `--dry-run`
 
 ## Requirements
 
 | Need | Check | Needed for |
 | --- | --- | --- |
-| Python 3.11 or newer | `python3 -V` | everything |
-| Node 22.13 or newer | `node -v` | plan switching and tests |
-| T3 Code desktop app 0.1.17 | `defaults read "$(ls -d '/Applications/T3 Code'*.app)/Contents/Info" CFBundleShortVersionString` | live commands. A version that can't be verified fails closed. With two T3 apps installed, set `PLAN_FAILOVER_T3_APP` to one. |
-| `git` and `sqlite3` | `command -v git sqlite3` | cloning, and finding thread IDs |
-| macOS | `uname` prints `Darwin` | live plan switching. Offline checks also run on Linux. |
-| A `quota-axi` command on `PATH` | `command -v quota-axi` | `agent-route --pick`, switching, quota checks. It isn't part of this repo and nothing here installs it. Your user supplies one that meets the [contract](docs/quota-axi.md). |
+| Python 3.11+ | `python3 -V` | all commands |
+| Node 22.13+ | `node -v` | `/mcp` client, plan switching, tests |
+| T3 Code `0.1.17` | `command -v t3 \|\| test -x ~/.t3/bin/t3` | live `first-mate` commands (server identity and tool gate fail closed on mismatches) |
+| `git` | `command -v git` | clone and worktree tasks |
+| `quota-axi` (optional) | `command -v quota-axi` | `agent-route --pick`, `plan-failover`, and `t3-delegate-guard` quota checks. Supplied by the user per [docs/quota-axi.md](docs/quota-axi.md). `first-mate` plan switching uses T3's live catalog order and does not require `quota-axi`. |
 
-Missing `quota-axi` or T3 Code is fine for steps 1 to 3.
+Missing T3 Code or `quota-axi` is fine through step 2.
 
 ## 1. Install
 
@@ -35,124 +36,111 @@ cd t3-code-orchestrator
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Expected: `Linked 14 commands in <home>/.local/bin and initialized 9 config files in <home>/.config/t3-orchestrator.` and exit 0. A second run prints `initialized 0 config files`.
+Done when stdout prints `Linked 15 commands in <home>/.local/bin and initialized 8 config files in <home>/.config/t3-orchestrator.` and exits `0`.
 
-It links `bin/*` into `~/.local/bin`, so the clone must stay where it is. It copies missing example configs and never overwrites a config. `Refusing to overwrite existing commands` with exit 1 means you should show your user the names and ask.
+`install.sh` symlinks `bin/*` into `~/.local/bin`, so keep the clone in place. It skips `first-mate.json` and `hierarchy.json` so placeholder IDs are never adopted. If it exits `1` with `Refusing to overwrite existing commands`, show the conflicting names to your user and ask before passing `--force`.
 
-## 2. Check offline
+## 2. Check offline and preview init
 
-Run these before changing any config. None of them needs T3 Code, `quota-axi` or a network. `--check-adapter` starts the installed T3 app's binary to check it, without reading threads.
+Run these before touching T3 Code:
 
 | Command | Expected | Exit |
 | --- | --- | --- |
-| `agent-route --kind review --difficulty medium` | a line starting `ROUTE v1 kind=review`. A `MULTI-PLAN:` hint may print first and is not an error. | 0 |
-| `agent-route --check-rules` | `dispatch rules are valid` | 0 |
-| `python3 tests/run_all.py` | ends `All Python and Node tests passed.` | 0 |
-| `plan-failover --check-adapter` | with T3 Code installed: `T3 CLI bindings verified offline.` Without it: `T3 adapter unavailable.` | 0 or 1 |
+| `first-mate demo` | prints steps 1 to 3 ending `reported -> verified -> delivered` | 0 |
+| `first-mate doctor --offline` | `python` and `node` are `[OK]`; uninitialized config/hierarchy are `[WARN]` | 0 |
+| `agent-route --kind review --difficulty medium` | line starting `ROUTE v1 kind=review` | 0 |
+| `python3 tests/run_all.py` | ends `All Python and Node tests passed.` (Node's fake MCP test binds a loopback port on `127.0.0.1`) | 0 |
+| `first-mate init --project /path/to/workspace --second-mates backend,ops` | prints dry-run plan with `runtime_mode: approval-required`, all opt-ins off, off switch and undo, without writing files | 0 |
 
-## 3. Expected results before configuration
+Show the dry-run plan to your user. If they only asked for an offline install and dry run, stop here and report.
 
-These are normal on a fresh install and are not faults to fix:
+## 3. Authenticate T3 `/mcp`
 
-| Command | Result | Exit |
-| --- | --- | --- |
-| `agent-route --pick --kind review --difficulty medium` without `quota-axi` | `quota-axi was not found on PATH` or `no usable quota data` | 2 |
-| `plan-failover --dry-run` with no live data | `plan-failover: check failed (RuntimeError)` or another error name in the brackets | 1 |
-| `mate-status` with no T3 database | `"alerts": ["snapshot unavailable OperationalError"]` | 1 |
-| `routine-host status` before binding | `Routine scheduling inactive on this host. Check routine-host status before migrating.` | 1 |
-
-If your user only wanted an offline install, stop here and report.
-
-## 4. Configure and dry run
-
-Config lives in `~/.config/t3-orchestrator/`. The [configuration reference](docs/configuration.md) describes each file. Replace the invented IDs in:
-
-- `hierarchy.json`: the sidebar group ID, the Hub and Second Mate thread IDs, and `managed_failover_roles`, the only roles that may be switched. The Hub's key must stay `hub`. `backend`, `frontend` and `ops` are examples, so rename or remove them to match your user's threads.
-- `hub-deliver.json`: the Hub thread ID and time zone
-- `routine-group.json`: your project and group IDs
-
-To find IDs, ask your user, then read T3's database without writing to it. `unable to open database` means T3 Code has no data for this user yet, so stop here.
+Ask your user first, then pair a local `0600` OAuth token against the running T3 server:
 
 ```sh
-sqlite3 -readonly ~/.t3/userdata/statev2.sqlite \
-  "select thread_id, project_id, title, json_extract(payload_json, '\$.group.id')
-   from orchestration_v2_projection_threads where deleted_at is null"
+node js/t3-mcp.mjs login --access full-access
+node js/t3-mcp.mjs status
 ```
 
-Show your user the IDs you picked. Then run the dry checks, which change no thread:
+Expected: JSON with `"ok": true`, `"serverVersion"`, and `"toolCount"`. Exit `1` means T3 is unreachable or transport failed; exit `3` means OAuth or tool refusal; exit `4` means credentials are missing/invalid or the capability gate refused.
 
-| Command | Good result | Exit |
-| --- | --- | --- |
-| `agent-route --pick --kind review --difficulty medium` | a ranked list of plans | 0 |
-| `plan-failover --check-adapter` | `T3 CLI bindings verified offline.` | 0 |
-| `plan-failover --dry-run` | one line per role, either `current plan usable` or the switch it would make | 0 |
-| `mate-status` | JSON with your roles under `"roles"` and an `"alerts"` list | 0 |
+## 4. Apply setup and verify live
 
-Show your user the `plan-failover --dry-run` output before going on.
-
-## 5. Turn on live switching
-
-Only after your user has seen the dry run and said yes to each item.
+After your user confirms which opt-ins they want, run `first-mate init --apply` with only those flags:
 
 ```sh
-routine-host bind      # this machine may run scheduled jobs
+first-mate init --apply \
+  --project /path/to/workspace \
+  --second-mates backend,ops \
+  --create-threads
+```
+
+Add `--enable-watcher`, `--enable-auto-continue`, `--enable-auto-plan-switch`, `--enable-auto-replace`, `--enable-hooks`, or `--runtime-mode <mode>` only for options your user approved. Running `first-mate init --apply` twice adopts existing live threads without creating duplicates.
+
+Verify live state before scheduling anything:
+
+| Command | Expected | Exit |
+| --- | --- | --- |
+| `first-mate doctor` | all checks `[OK]` (or `[INFO]` for optional `quota-axi`) | 0 |
+| `first-mate start --role hub` | prints `T3 server: reachable` and installed role contract path | 0 |
+| `first-mate status` | prints `T3: reachable`, automation state, and task queues | 0 |
+| `first-mate watch --report-only` | JSON with `"status": "ok"`, `"wakes": {"sent": []}`, and zero T3 mutations | 0 |
+
+Load the installed role contracts from `~/.config/t3-orchestrator/roles/` (`first-mate.md`, `second-mate.md`, `crew-mate.md`) in the corresponding T3 threads.
+
+## 5. Schedule automation (optional, ask first)
+
+Only after your user has reviewed `first-mate watch --report-only` and said yes to scheduling:
+
+```sh
+routine-host bind
 routine-host status
-mkdir -p ~/.config/t3-orchestrator/plan-failover
-touch ~/.config/t3-orchestrator/plan-failover/enable-mates   # Second Mates
-touch ~/.config/t3-orchestrator/plan-failover/enable-hub     # the Hub
 ```
 
-Then schedule these jobs:
+Recommended intervals:
 
-| Job | How often |
+| Job | Command | Interval |
+| --- | --- | --- |
+| Hierarchy watcher | `first-mate watch --apply` | every 60 seconds |
+| Legacy Hub/Mate plan failover (macOS) | `plan-failover --watch-active` | every 120 seconds (needs `enable-hub` / `enable-mates`) |
+| Hub digest delivery (optional) | `t3-hub-deliver --scan-inbox` | every 300 seconds |
+
+On macOS, save one plist per job under `~/Library/LaunchAgents/local.t3o.<job>.plist` with `PATH` including `$HOME/.local/bin`, Node, and Python, then load with `launchctl bootstrap gui/$(id -u) <plist>` and unload with `launchctl bootout gui/$(id -u) <plist>`.
+
+Delegation guard hooks are optional and never auto-edited by `install.sh` or `first-mate init`. See [docs/operations.md](docs/operations.md#delegation-hook).
+
+## 6. Pause, undo, and rollback
+
+| Goal | Command |
 | --- | --- |
-| `plan-failover --watch-active` | every 2 minutes |
-| `mate-status --check` | every minute |
-| `t3-hub-deliver --scan-inbox` | every 5 minutes, only if your user wants Hub reports |
+| Pause all `first-mate` mutations immediately | `touch ~/.config/t3-orchestrator/disabled` |
+| Resume after pause | `rm ~/.config/t3-orchestrator/disabled` |
+| Undo `first-mate init` (keeps T3 threads and `handoffs.sqlite`, clears `managed_failover_roles`) | `first-mate init --undo` |
+| Pause legacy `plan-failover` | `touch ~/.config/t3-orchestrator/plan-failover/disabled` |
+| Pause `t3-hub-deliver` | `mkdir -p ~/.local/state/t3-orchestrator/t3-hub-deliver && touch ~/.local/state/t3-orchestrator/t3-hub-deliver/hold` |
+| Uninstall | unload any scheduled jobs, remove any hook entry you added, remove the `~/.local/bin` symlinks into this clone, and optionally remove `~/.config/t3-orchestrator` and `~/.local/state/t3-orchestrator` |
 
-On macOS, save one file per job as `~/Library/LaunchAgents/local.t3o.<job>.plist`. Jobs don't get your shell's `PATH`, so list the folders that hold `node`, `python3` and `quota-axi`:
+## Exit codes
 
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>local.t3o.plan-failover</string>
-  <key>ProgramArguments</key>
-  <array><string>/Users/YOU/.local/bin/plan-failover</string><string>--watch-active</string></array>
-  <key>StartInterval</key><integer>120</integer>
-  <key>EnvironmentVariables</key>
-  <dict><key>PATH</key><string>/Users/YOU/.local/bin:/opt/homebrew/bin:/usr/bin:/bin</string></dict>
-</dict></plist>
-```
-
-Load it with `launchctl bootstrap gui/$(id -u) <file>` and remove it with `launchctl bootout gui/$(id -u) <file>`.
-
-`mate-status --check` prints nothing. It exits 0 when it ran or is paused, 1 when it couldn't read your roles and 2 on a machine that isn't bound. Delegation checks are optional and set up with the [delegation hook](docs/operations.md#delegation-hook).
-
-## 6. Pause and roll back
-
-| Goal | Do this |
-| --- | --- |
-| Pause switching | `touch ~/.config/t3-orchestrator/plan-failover/disabled` |
-| Pause Hub reports | `mkdir -p ~/.local/state/t3-orchestrator/t3-hub-deliver && touch ~/.local/state/t3-orchestrator/t3-hub-deliver/hold` |
-| Turn switching off | remove `enable-hub` and `enable-mates` |
-| Uninstall | remove the scheduled jobs and hook entry you added, then the links in `~/.local/bin` that point into the clone, then `~/.config/t3-orchestrator` and `~/.local/state/t3-orchestrator` if your user doesn't want them |
-
-A thread that was already switched keeps its new model until your user changes it in T3 Code.
+- `first-mate`: `0` success (or cleanly paused on `watch`/`recover`), `1` refusal, failed check, or error, `2` CLI usage error.
+- `js/t3-mcp.mjs`: `0` success, `1` transport/unreachable or runtime error, `2` CLI usage error, `3` tool or OAuth refusal, `4` credential, contract, or capability gate refusal, `7` ambiguous mutation outcome (reconcile before retry).
 
 ## What each command reads and writes
 
-State is under `~/.local/state/t3-orchestrator/`.
+State lives under `~/.local/state/t3-orchestrator/`.
 
 | Command | Reads | Writes or sends |
 | --- | --- | --- |
-| `agent-route` | config, `quota-axi` with `--pick` | a last-good copy of the dispatch rules in config |
-| `plan-failover --dry-run` | config, `quota-axi`, T3 threads | a lock file in state |
-| `plan-failover` when enabled | the same | changes thread models and sends a continue message in T3 Code |
-| `mate-status` | T3's database, read-only, and local state | nothing |
-| `mate-status --check` | the same | snapshots and reports in state |
-| `mate-message` | config, state, the message on stdin | a ledger entry. It prints a `t3_thread_send` call and sends nothing itself. |
-| `t3-hub-deliver` | config, state, T3's database | a report to the Hub thread and its queue in state |
-| `routine-host bind` | the machine ID | `routine-host/owner` in state |
+| `first-mate init` (dry run) | config, local toolchain checks | nothing |
+| `first-mate init --apply` | config, T3 `/mcp` (if `--create-threads`) | `first-mate.json`, `roles/*.md` (`0600`), `handoffs.sqlite` (`0600`), `hierarchy.json` and idle T3 threads (if `--create-threads`) |
+| `first-mate doctor` | config, ledger permissions, T3 `/mcp` | nothing |
+| `first-mate start` / `status` | `handoffs.sqlite`, T3 `/mcp` | nothing |
+| `first-mate task create` / `ack` / `update` / `done` / `verify` / `deliver` | config, `handoffs.sqlite` | `handoffs.sqlite` |
+| `first-mate task launch` / `answer` | config, `handoffs.sqlite`, T3 `/mcp` | `handoffs.sqlite` and T3 thread launch or message |
+| `first-mate watch --report-only` | config, `handoffs.sqlite`, T3 `/mcp` | sends nothing to T3; records incidents and pending wakes locally in `handoffs.sqlite` |
+| `first-mate watch --apply` / `recover --apply` | config, `handoffs.sqlite`, T3 `/mcp` | `handoffs.sqlite` and opted-in T3 continue, configure, archive, replace, or wake calls |
+| `first-mate wake ack` | `handoffs.sqlite` | marks wake acknowledged in `handoffs.sqlite` |
+| `plan-failover` / `t3-hub-deliver` / `mate-status` | config, T3 SQLite/CLI, `quota-axi` | see [docs/commands.md](docs/commands.md) |
 
-`agent-dispatch`, `plan-worker` and `crew-batch` start other coding CLIs and spend your user's plan quota, so run them only when asked. See [commands](docs/commands.md) and [limits](docs/limits.md).
+`agent-dispatch`, `plan-worker` and `crew-batch` start coding CLIs that spend quota; run them only when asked.
