@@ -143,15 +143,11 @@ def escalate(root: Path, inbox: Path, report, now):
 
 
 def bindings_for_read(root: Path):
-    """Load exact local intents and any optional frozen pre-ledger index."""
+    """Load exact local intents from handoffs.sqlite."""
     root = Path(root)
     expected = {}
     required = {}
     revisions = {}
-    legacy = root / "pre-ledger.json"
-    if legacy.is_file():
-        required.update(json.loads(legacy.read_text()))
-        expected.update(required)
     path = root / "handoffs.sqlite"
     if path.is_file():
         db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)

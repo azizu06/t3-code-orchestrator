@@ -4,7 +4,6 @@
 The commands in the recording are the real ones. Only their outside inputs are
 stand-ins: an invented quota-axi script and an invented local task ledger.
 """
-import json
 from pathlib import Path
 import shutil
 import sys

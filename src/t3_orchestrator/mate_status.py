@@ -206,16 +206,6 @@ def check_once() -> int:
         return int("roles" not in data)
 
 
-def cached():
-    try:
-        data = json.loads((audit_state_dir() / "status.json").read_text())
-        if 0 <= time.time() - data["checked"] <= 150:
-            return data
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return {"alerts": ["No fresh snapshot"]}
-
-
 def main(argv=None) -> int:
     os.umask(0o077)
     args = sys.argv[1:] if argv is None else argv

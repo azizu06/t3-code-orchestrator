@@ -89,7 +89,6 @@ class GroupTests(unittest.TestCase):
             self.assertEqual(calls, ["a"])
 
     def test_unbound_host_blocks_routine_group_cli(self):
-        import os
         import subprocess
         import sys
 

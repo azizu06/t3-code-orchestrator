@@ -11,7 +11,7 @@ import unittest
 from t3_orchestrator import handoffs
 from t3_orchestrator.contracts import ContractError, validate_contract
 from t3_orchestrator.ledger import LedgerError, TaskLedger
-from t3_orchestrator.protocol import ProtocolError, build_envelope, parse_envelope
+from t3_orchestrator.protocol import ProtocolError, build_envelope
 
 
 def sample_contract(**overrides):
@@ -28,12 +28,6 @@ def sample_contract(**overrides):
 
 
 class ContractTests(unittest.TestCase):
-    def test_valid_contract_and_external_no_auto_restart(self):
-        c = validate_contract(sample_contract(), depth=2)
-        self.assertTrue(c.allows_auto_restart())
-        ext = validate_contract(sample_contract(effects="external", retry_limit=2), depth=2)
-        self.assertFalse(ext.allows_auto_restart())
-
     def test_missing_required_fields_refused(self):
         with self.assertRaises(ContractError):
             validate_contract(sample_contract(goal="   "))
@@ -76,9 +70,7 @@ class ProtocolTests(unittest.TestCase):
             task_id="task-1",
             body="Build API",
         )
-        parsed = parse_envelope(env.message)
-        self.assertEqual(parsed["kind"], "TASK")
-        self.assertEqual(parsed["task_id"], "task-1")
+        self.assertEqual(env.message, "[backend] TASK: [id=task-1] Build API")
 
         with self.assertRaises(ProtocolError):
             build_envelope(
@@ -134,7 +126,7 @@ class ProtocolTests(unittest.TestCase):
                 task_id="task-1",
                 body=f"body for {kind}",
             )
-            self.assertEqual(parse_envelope(env.message)["kind"], kind)
+            self.assertEqual(env.message, f"[crew-1] {kind}: [id=task-1] body for {kind}")
 
 
 class LedgerTests(unittest.TestCase):

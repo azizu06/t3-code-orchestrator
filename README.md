@@ -148,7 +148,7 @@ Pause all watching, launches, answers and recovery at any time with `touch ~/.co
 What has been verified:
 
 - **Live on isolated T3 Code `0.1.17`:** real agents acting from the role files across three consecutive runs covering a plain end-to-end Hub to Second Mate to Crew Mate task, a worker question climbing to Hub and returning down, and a deliberately interrupted worker continued by `first-mate watch`, plus watcher-driven cross-provider plan switching and full watcher-driven worker replacement keeping uncommitted worktree files and permission mode intact.
-- **End to end with `FakeT3Client`:** all spec scenarios in [`tests/test_first_mate_e2e.py`](tests/test_first_mate_e2e.py) plus schedule installation, tier-preserving switching and single-owner arbitration in [`tests/test_gaps_schedule_tier_ownership.py`](tests/test_gaps_schedule_tier_ownership.py).
+- **End to end with `FakeT3Client`:** all spec scenarios in [`tests/test_first_mate_e2e.py`](tests/test_first_mate_e2e.py) plus schedule installation in [`tests/test_schedule.py`](tests/test_schedule.py) and tier-preserving, single-owner switching in [`tests/test_plan_switching.py`](tests/test_plan_switching.py).
 
 See [T3 capabilities](docs/t3-capabilities.md) and [limits](docs/limits.md) for script and agent boundaries.
 

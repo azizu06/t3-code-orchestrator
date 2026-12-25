@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import plistlib
+import pwd
+import re
 import shutil
 import subprocess
 import sys
@@ -18,9 +20,36 @@ CRON_END = "# END t3o-first-mate-watch"
 VALID_BACKENDS = ("auto", "launchd", "systemd", "cron")
 
 
-def detect_backend(platform: str | None = None) -> str:
-    plat = platform or sys.platform
-    if plat == "darwin":
+def launchd_label() -> str:
+    return os.environ.get("T3_ORCHESTRATOR_LAUNCHD_LABEL", "").strip() or LAUNCHD_LABEL
+
+
+def _outside_login_home() -> bool:
+    login_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    return Path.home().resolve() != login_home.resolve()
+
+
+def _launchd_service_state(label: str) -> tuple[bool, bool]:
+    """Return (loaded, foreign). A foreign service belongs to another HOME and must not be changed."""
+    if label == LAUNCHD_LABEL and _outside_login_home():
+        return False, True
+    if not shutil.which("launchctl"):
+        return False, False
+    proc = subprocess.run(
+        ["launchctl", "print", f"gui/{os.getuid()}/{label}"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    if proc.returncode != 0:
+        return False, False
+    path = re.search(r"(?m)^\s*path = (.+)$", proc.stdout)
+    ours = bool(path) and Path(path[1].strip()).resolve().is_relative_to(Path.home().resolve())
+    return ours, not ours
+
+
+def detect_backend() -> str:
+    if sys.platform == "darwin":
         return "launchd"
     if shutil.which("systemctl"):
         return "systemd"
@@ -63,7 +92,7 @@ def _schedule_path_env() -> str:
 
 
 def _launchd_plist_path() -> Path:
-    return Path.home() / "Library/LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
+    return Path.home() / "Library/LaunchAgents" / f"{launchd_label()}.plist"
 
 
 def _systemd_dir() -> Path:
@@ -72,7 +101,7 @@ def _systemd_dir() -> Path:
 
 def _build_launchd_plist(interval_secs: int, watch_bin: str, log_path: Path) -> bytes:
     payload = {
-        "Label": LAUNCHD_LABEL,
+        "Label": launchd_label(),
         "ProgramArguments": [watch_bin, "watch", "--apply"],
         "StartInterval": int(interval_secs),
         "RunAtLoad": True,
@@ -115,8 +144,8 @@ def _build_cron_block(interval_secs: int, watch_bin: str, log_path: Path) -> str
     return f"{CRON_BEGIN}\n{line}\n{CRON_END}\n"
 
 
-def _candidate_backends(platform: str | None = None) -> tuple[str, ...]:
-    primary = detect_backend(platform)
+def _candidate_backends() -> tuple[str, ...]:
+    primary = detect_backend()
     if primary == "launchd":
         return ("launchd", "cron")
     if primary == "systemd":
@@ -159,7 +188,6 @@ def _single_backend_status(resolved: str) -> dict[str, Any]:
     if resolved == "launchd":
         plist = _launchd_plist_path()
         installed = plist.is_file()
-        loaded = False
         interval = None
         if installed:
             try:
@@ -167,14 +195,7 @@ def _single_backend_status(resolved: str) -> dict[str, Any]:
                 interval = data.get("StartInterval")
             except (OSError, ValueError):
                 pass
-        if shutil.which("launchctl"):
-            proc = subprocess.run(
-                ["launchctl", "print", f"gui/{os.getuid()}/{LAUNCHD_LABEL}"],
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
-            loaded = proc.returncode == 0
+        loaded, _ = _launchd_service_state(launchd_label())
         return {
             "backend": "launchd",
             "installed": installed,
@@ -205,7 +226,6 @@ def _single_backend_status(resolved: str) -> dict[str, Any]:
             "interval_secs": None,
         }
 
-    # cron
     installed = False
     error = None
     if shutil.which("crontab"):
@@ -253,12 +273,13 @@ def install_schedule(
     log_path = log_dir / "watch.log"
 
     if resolved == "launchd":
+        label = launchd_label()
         plist = _launchd_plist_path()
         content = _build_launchd_plist(interval_secs, watch_bin, log_path)
         result: dict[str, Any] = {
             "mode": "apply" if apply else "dry-run",
             "backend": "launchd",
-            "label": LAUNCHD_LABEL,
+            "label": label,
             "path": str(plist),
             "interval_secs": int(interval_secs),
             "command": f"{watch_bin} watch --apply",
@@ -266,13 +287,25 @@ def install_schedule(
         }
         if not apply:
             return result
+        can_load = load and bool(shutil.which("launchctl"))
+        loaded, foreign = _launchd_service_state(label) if can_load else (False, False)
+        if foreign:
+            raise RuntimeError(
+                f"launchd service {label} belongs to another HOME; "
+                "set T3_ORCHESTRATOR_LAUNCHD_LABEL to use a separate label"
+            )
         log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         plist.parent.mkdir(parents=True, exist_ok=True)
         plist.write_bytes(content)
         os.chmod(plist, 0o600)
-        if load and shutil.which("launchctl"):
+        if can_load:
             uid = os.getuid()
-            subprocess.run(["launchctl", "bootout", f"gui/{uid}/{LAUNCHD_LABEL}"], capture_output=True, timeout=10)
+            if loaded:
+                subprocess.run(
+                    ["launchctl", "bootout", f"gui/{uid}/{label}"],
+                    capture_output=True,
+                    timeout=10,
+                )
             boot = subprocess.run(
                 ["launchctl", "bootstrap", f"gui/{uid}", str(plist)],
                 capture_output=True,
@@ -319,7 +352,6 @@ def install_schedule(
             result["loaded"] = True
         return result
 
-    # cron
     block = _build_cron_block(interval_secs, watch_bin, log_path)
     result = {
         "mode": "apply" if apply else "dry-run",
@@ -346,10 +378,12 @@ def install_schedule(
 def _remove_single_backend(resolved: str, *, unload: bool = True) -> dict[str, Any]:
     removed = False
     if resolved == "launchd":
+        label = launchd_label()
         plist = _launchd_plist_path()
-        if unload and shutil.which("launchctl"):
+        loaded, _ = _launchd_service_state(label)
+        if unload and loaded:
             subprocess.run(
-                ["launchctl", "bootout", f"gui/{os.getuid()}/{LAUNCHD_LABEL}"],
+                ["launchctl", "bootout", f"gui/{os.getuid()}/{label}"],
                 capture_output=True,
                 timeout=10,
             )
@@ -358,7 +392,7 @@ def _remove_single_backend(resolved: str, *, unload: bool = True) -> dict[str, A
             removed = True
         after = _single_backend_status("launchd")
         if after["installed"] or after["loaded"]:
-            raise RuntimeError(f"launchd schedule {LAUNCHD_LABEL} is still active after removal")
+            raise RuntimeError(f"launchd schedule {label} is still active after removal")
         return {"backend": "launchd", "removed": removed, "path": str(plist)}
 
     if resolved == "systemd":
@@ -382,7 +416,6 @@ def _remove_single_backend(resolved: str, *, unload: bool = True) -> dict[str, A
             raise RuntimeError(f"systemd timer {SYSTEMD_UNIT}.timer is still active after removal")
         return {"backend": "systemd", "removed": removed, "path": str(timer_p)}
 
-    # cron
     if shutil.which("crontab"):
         current = _read_crontab()
         if CRON_BEGIN in current:

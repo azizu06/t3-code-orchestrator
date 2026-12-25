@@ -58,8 +58,8 @@ def active(path: Path | None = None) -> bool:
         return False
 
 
-def bind(path: Path | None = None) -> bool:
-    target = path or binding_path()
+def bind() -> bool:
+    target = binding_path()
     if target.parent.is_symlink() or os.path.lexists(target):
         return active(target)
     value = fingerprint()
