@@ -1,6 +1,6 @@
 # Setup guide for agents
 
-Follow this to install, check and, only if your user says yes, run `t3-code-orchestrator`. Steps 1 to 4 are safe to run on any machine. Steps 5 and 6 change how your user's agents behave.
+Follow this to install, check and, only if your user says yes, run `t3-code-orchestrator`. Steps 1 to 4 change no thread, schedule or hook: they add links and configs under your user's home, and the dry runs read quota and threads. Step 5 changes how your user's agents behave.
 
 ## Ask your user first
 
@@ -19,9 +19,10 @@ Get a clear yes for each of these, one at a time:
 | --- | --- | --- |
 | Python 3.11 or newer | `python3 -V` | everything |
 | Node 22.13 or newer | `node -v` | plan switching and tests |
-| T3 Code desktop app 0.1.17 | your user's app | live commands. A version that can't be verified fails closed. |
+| T3 Code desktop app 0.1.17 | `defaults read "$(ls -d '/Applications/T3 Code'*.app)/Contents/Info" CFBundleShortVersionString` | live commands. A version that can't be verified fails closed. With two T3 apps installed, set `PLAN_FAILOVER_T3_APP` to one. |
+| `git` and `sqlite3` | `command -v git sqlite3` | cloning, and finding thread IDs |
 | macOS | `uname` prints `Darwin` | live plan switching. Offline checks also run on Linux. |
-| A `quota-axi` command on `PATH` | `command -v quota-axi` | `agent-route --pick`, switching, quota checks. It isn't part of this repo, see the [contract](docs/quota-axi.md). |
+| A `quota-axi` command on `PATH` | `command -v quota-axi` | `agent-route --pick`, switching, quota checks. It isn't part of this repo and nothing here installs it. Your user supplies one that meets the [contract](docs/quota-axi.md). |
 
 Missing `quota-axi` or T3 Code is fine for steps 1 to 3.
 
@@ -40,7 +41,7 @@ It links `bin/*` into `~/.local/bin`, so the clone must stay where it is. It cop
 
 ## 2. Check offline
 
-Run these before changing any config. None of them needs T3 Code, `quota-axi` or a network.
+Run these before changing any config. None of them needs T3 Code, `quota-axi` or a network. `--check-adapter` starts the installed T3 app's binary to check it, without reading threads.
 
 | Command | Expected | Exit |
 | --- | --- | --- |
@@ -56,9 +57,9 @@ These are normal on a fresh install and are not faults to fix:
 | Command | Result | Exit |
 | --- | --- | --- |
 | `agent-route --pick --kind review --difficulty medium` without `quota-axi` | `quota-axi was not found on PATH` or `no usable quota data` | 2 |
-| `plan-failover --dry-run` with no live data | `plan-failover: check failed` | 1 |
+| `plan-failover --dry-run` with no live data | `plan-failover: check failed (RuntimeError)` or another error name in the brackets | 1 |
 | `mate-status` with no T3 database | `"alerts": ["snapshot unavailable OperationalError"]` | 1 |
-| `routine-host status` before binding | `Routine scheduling inactive on this host.` | 1 |
+| `routine-host status` before binding | `Routine scheduling inactive on this host. Check routine-host status before migrating.` | 1 |
 
 If your user only wanted an offline install, stop here and report.
 
@@ -66,11 +67,11 @@ If your user only wanted an offline install, stop here and report.
 
 Config lives in `~/.config/t3-orchestrator/`. The [configuration reference](docs/configuration.md) describes each file. Replace the invented IDs in:
 
-- `hierarchy.json`: the sidebar group ID, the Hub and Second Mate thread IDs, and `managed_failover_roles`, the only roles that may be switched
+- `hierarchy.json`: the sidebar group ID, the Hub and Second Mate thread IDs, and `managed_failover_roles`, the only roles that may be switched. The Hub's key must stay `hub`. `backend`, `frontend` and `ops` are examples, so rename or remove them to match your user's threads.
 - `hub-deliver.json`: the Hub thread ID and time zone
 - `routine-group.json`: your project and group IDs
 
-To find IDs, read T3's database without writing to it:
+To find IDs, ask your user, then read T3's database without writing to it. `unable to open database` means T3 Code has no data for this user yet, so stop here.
 
 ```sh
 sqlite3 -readonly ~/.t3/userdata/statev2.sqlite \
@@ -101,15 +102,32 @@ touch ~/.config/t3-orchestrator/plan-failover/enable-mates   # Second Mates
 touch ~/.config/t3-orchestrator/plan-failover/enable-hub     # the Hub
 ```
 
-Then schedule, with `launchd` on macOS:
+Then schedule these jobs:
 
 | Job | How often |
 | --- | --- |
 | `plan-failover --watch-active` | every 2 minutes |
 | `mate-status --check` | every minute |
-| `t3-hub-deliver --scan-inbox` | every few minutes, only if your user wants Hub reports |
+| `t3-hub-deliver --scan-inbox` | every 5 minutes, only if your user wants Hub reports |
 
-`mate-status --check` exits 2 on a machine that isn't bound. Delegation checks are optional and set up with the [delegation hook](docs/operations.md#delegation-hook).
+On macOS, save one file per job as `~/Library/LaunchAgents/local.t3o.<job>.plist`. Jobs don't get your shell's `PATH`, so list the folders that hold `node`, `python3` and `quota-axi`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>local.t3o.plan-failover</string>
+  <key>ProgramArguments</key>
+  <array><string>/Users/YOU/.local/bin/plan-failover</string><string>--watch-active</string></array>
+  <key>StartInterval</key><integer>120</integer>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>/Users/YOU/.local/bin:/opt/homebrew/bin:/usr/bin:/bin</string></dict>
+</dict></plist>
+```
+
+Load it with `launchctl bootstrap gui/$(id -u) <file>` and remove it with `launchctl bootout gui/$(id -u) <file>`.
+
+`mate-status --check` prints nothing. It exits 0 when it ran or is paused, 1 when it couldn't read your roles and 2 on a machine that isn't bound. Delegation checks are optional and set up with the [delegation hook](docs/operations.md#delegation-hook).
 
 ## 6. Pause and roll back
 
