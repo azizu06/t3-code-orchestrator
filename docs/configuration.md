@@ -2,9 +2,13 @@
 
 All personal values live under `~/.config/t3-orchestrator/` by default. Set `T3_ORCHESTRATOR_CONFIG_DIR` and `T3_ORCHESTRATOR_STATE_DIR` to relocate config and state. Read-only helpers honor `T3CODE_HOME` when your T3 directory is not `~/.t3`, while live `plan-failover` writes and `t3-hub-deliver` projection checks reject a `T3CODE_HOME` that differs from `~/.t3` so writes and receipt verification always use the same database.
 
-Starter examples with invented IDs are in [`examples/config/`](../examples/config):
+Starter examples with invented IDs live in [`examples/config/`](../examples/config). `install.sh` copies the starter files except `first-mate.json` and `hierarchy.json` so a fresh install never adopts invented thread IDs or placeholder paths. Run `first-mate init --apply` to generate those two files from your real workspace and T3 server.
 
-- `hierarchy.json` defines your Hub thread ID, Second Mate role names and thread IDs, the T3 sidebar group ID, and the explicit `managed_failover_roles` allowlist. Adding a new role to `roles` documents ownership without giving it automatic switch authority until you also add it to `managed_failover_roles`.
+- `first-mate.json` stores your workspace `project_root`, default `runtime_mode` (`approval-required` by default, `full-access` opt-in), T3 group metadata, explicit opt-in booleans (`create_threads`, `watcher_enabled`, `auto_continue`, `auto_plan_switch`, `auto_replace`, `hooks_enabled`), watcher timing thresholds (`ack_timeout_secs`, `stuck_after_secs`, `review_reminder_secs`), optional `pause_file`, and paths for `roles_dir` and `off_switch`.
+- `roles/` holds the installed agent-neutral role contracts (`first-mate.md`, `second-mate.md`, `crew-mate.md`, mode `0600`).
+- `disabled` (when present in `~/.config/t3-orchestrator/disabled`) is the global off switch that halts `first-mate init --apply`, `task launch`, `task answer`, `watch`, and `recover --apply`.
+- `t3-mcp-token` (mode `0600`) stores the local OAuth token paired by `node js/t3-mcp.mjs login`.
+- `hierarchy.json` defines your Hub thread ID, Second Mate role names and thread IDs, the T3 sidebar group ID, and the explicit `managed_failover_roles` allowlist. Adding a role to `roles` documents ownership without giving it automatic switch authority until you also add it to `managed_failover_roles`.
 - `routing.json` and `dispatch-rules.json` map task kinds, three-axis scores, and difficulty tiers to models, efforts, and quota floors for `agent-route`.
 - `failover.json` sets an optional markdown `pause_file` for `plan-failover` and `mate-status --check`.
 - `delegate-guard.json` configures per-provider quota floors, minimum runway seconds, and native model exclusions for `t3-delegate-guard`.

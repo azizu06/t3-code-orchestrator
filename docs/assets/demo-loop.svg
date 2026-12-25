@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 500" width="720" height="500" role="img" aria-label="Illustration: each agent thread is a line. The Hub's Claude plan runs low, plan-failover moves it to Devin, the Hub hands backend a task, and it comes back done with 42 tests passing.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 500" width="720" height="500" role="img" aria-label="Illustration: each agent thread is a line. Hub assigns checkout-bug to backend, backend launches crew-1, crew-1 hits a quota error at 6 percent and moves to Codex with its worktree intact, and the checked result returns to hub.">
   <style>
     :root {
       --bg: #141413;
@@ -15,75 +15,75 @@
     .row-label {
       font-size: 22px;
       font-weight: 700;
-      fill: var(--fg);
+      fill: #ededea;
     }
     .tag {
       font-size: 18px;
       font-weight: 400;
-      fill: var(--muted);
+      fill: #97978f;
     }
     .meta {
-      font-size: 22px;
+      font-size: 20px;
       font-weight: 400;
-      fill: var(--muted);
+      fill: #97978f;
     }
     .accent-label {
-      font-size: 22px;
+      font-size: 20px;
       font-weight: 400;
-      fill: var(--accent);
+      fill: #ff6a1f;
     }
     .accent-bold {
-      font-size: 22px;
+      font-size: 20px;
       font-weight: 700;
-      fill: var(--accent);
+      fill: #ff6a1f;
     }
     .event-label {
-      font-size: 22px;
+      font-size: 20px;
       font-weight: 400;
-      fill: var(--fg);
+      fill: #ededea;
     }
     .caption {
-      font-size: 24px;
+      font-size: 23px;
       font-weight: 700;
-      fill: var(--fg);
+      fill: #ededea;
     }
     .node {
       transform-box: fill-box;
       transform-origin: center;
     }
-    .line-l1 { stroke-dasharray: 174; stroke-dashoffset: 0; }
-    .line-l2 { stroke-dasharray: 350; stroke-dashoffset: 0; }
-    .line-l3 { stroke-dasharray: 524; stroke-dashoffset: 0; }
-    .line-l4 { stroke-dasharray: 524; stroke-dashoffset: 0; }
-    .line-v1 { stroke-dasharray: 130; stroke-dashoffset: 0; }
-    .line-v2 { stroke-dasharray: 130; stroke-dashoffset: 0; }
+    .line-hub { stroke-dasharray: 524; stroke-dashoffset: 0; }
+    .line-sm { stroke-dasharray: 524; stroke-dashoffset: 0; }
+    .line-c1 { stroke-dasharray: 120; stroke-dashoffset: 0; }
+    .line-c2 { stroke-dasharray: 220; stroke-dashoffset: 0; }
+    .line-v1 { stroke-dasharray: 100; stroke-dashoffset: 0; }
+    .line-v2 { stroke-dasharray: 100; stroke-dashoffset: 0; }
+    .line-v3 { stroke-dasharray: 100; stroke-dashoffset: 0; }
+    .line-v4 { stroke-dasharray: 100; stroke-dashoffset: 0; }
 
-    /* Default static state: finished chart, c0 visible, c1-c4 and travel dots hidden */
     #c0 { opacity: 1; }
     #c1, #c2, #c3, #c4 { opacity: 0; }
-    #dot1, #dot2 { opacity: 0; }
+    #dot1, #dot2, #dot3, #dot4 { opacity: 0; }
 
-    /* 15s unified loop */
-    #l1 { animation: draw-l1 var(--dur) linear infinite; }
-    #l3 { animation: draw-l3 var(--dur) linear infinite; }
-    #l4 { animation: draw-l4 var(--dur) linear infinite; }
-    #l2 { animation: draw-l2 var(--dur) linear infinite; }
+    #l-hub { animation: draw-hub var(--dur) linear infinite; }
+    #l-sm { animation: draw-sm var(--dur) linear infinite; }
+    #l-c1 { animation: draw-c1 var(--dur) linear infinite; }
+    #l-c2 { animation: draw-c2 var(--dur) linear infinite; }
     #v1 { animation: draw-v1 var(--dur) linear infinite; }
     #v2 { animation: draw-v2 var(--dur) linear infinite; }
+    #v3 { animation: draw-v3 var(--dur) linear infinite; }
+    #v4 { animation: draw-v4 var(--dur) linear infinite; }
 
-    #t1, #t5, #t6 { animation: show-plans var(--dur) linear infinite; }
-    #d0 { animation: pop-d0 var(--dur) linear infinite; }
-    #t2 { animation: show-t2 var(--dur) linear infinite; }
-    #t4, #t3 { animation: show-failover var(--dur) linear infinite; }
-    #d1 { animation: pop-d1 var(--dur) linear infinite; }
-    #t7 { animation: show-t7 var(--dur) linear infinite; }
-    #d2 { animation: pop-d2 var(--dur) linear infinite; }
-    #d3 { animation: pop-d3 var(--dur) linear infinite; }
-    #d4 { animation: pop-d4 var(--dur) linear infinite; }
-    #t8 { animation: show-t8 var(--dur) linear infinite; }
+    #t-hub, #t-sm { animation: show-top var(--dur) linear infinite; }
+    #t-task, #d1, #d2 { animation: show-assign var(--dur) linear infinite; }
+    #t-c1, #d3, #d4 { animation: show-launch var(--dur) linear infinite; }
+    #d-sw, #t-q, #t-sw, #t-c2 { animation: show-switch var(--dur) linear infinite; }
+    #d5, #d6, #t-done { animation: show-done var(--dur) linear infinite; }
+    #d7, #d8, #t-ver { animation: show-ver var(--dur) linear infinite; }
 
-    #dot1 { animation: travel-down var(--dur) linear infinite; }
-    #dot2 { animation: travel-up var(--dur) linear infinite; }
+    #dot1 { animation: travel-1 var(--dur) linear infinite; }
+    #dot2 { animation: travel-2 var(--dur) linear infinite; }
+    #dot3 { animation: travel-3 var(--dur) linear infinite; }
+    #dot4 { animation: travel-4 var(--dur) linear infinite; }
 
     #c0 { animation: cap-0 var(--dur) linear infinite; }
     #c1 { animation: cap-1 var(--dur) linear infinite; }
@@ -91,144 +91,144 @@
     #c3 { animation: cap-3 var(--dur) linear infinite; }
     #c4 { animation: cap-4 var(--dur) linear infinite; }
 
-    @keyframes draw-l1 {
-      0%, 10% { opacity: 1; stroke-dashoffset: 0; animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
+    @keyframes draw-hub {
+      0%, 10% { opacity: 1; stroke-dashoffset: 0; }
       14.5% { opacity: 0; stroke-dashoffset: 0; }
-      14.8% { opacity: 0; stroke-dashoffset: 174; }
-      15% { opacity: 1; stroke-dashoffset: 174; animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      26%, 100% { opacity: 1; stroke-dashoffset: 0; }
+      14.8% { opacity: 0; stroke-dashoffset: 524; }
+      15% { opacity: 1; stroke-dashoffset: 524; }
+      30%, 100% { opacity: 1; stroke-dashoffset: 0; }
     }
-    @keyframes draw-l3 {
-      0%, 10% { opacity: 1; stroke-dashoffset: 0; animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
+    @keyframes draw-sm {
+      0%, 10% { opacity: 1; stroke-dashoffset: 0; }
       14.5% { opacity: 0; stroke-dashoffset: 0; }
       15.2% { opacity: 0; stroke-dashoffset: 524; }
-      15.5% { opacity: 1; stroke-dashoffset: 524; animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      33.5%, 100% { opacity: 1; stroke-dashoffset: 0; }
-    }
-    @keyframes draw-l4 {
-      0%, 10% { opacity: 1; stroke-dashoffset: 0; animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      14.5% { opacity: 0; stroke-dashoffset: 0; }
-      15.7% { opacity: 0; stroke-dashoffset: 524; }
-      16% { opacity: 1; stroke-dashoffset: 524; animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      34.5%, 100% { opacity: 1; stroke-dashoffset: 0; }
-    }
-    @keyframes draw-l2 {
-      0%, 10% { opacity: 1; stroke-dashoffset: 0; animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      14.5% { opacity: 0; stroke-dashoffset: 0; }
-      14.8%, 35.5% { opacity: 0; stroke-dashoffset: 350; }
-      36% { opacity: 1; stroke-dashoffset: 350; animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      48%, 100% { opacity: 1; stroke-dashoffset: 0; }
+      15.5% { opacity: 1; stroke-dashoffset: 524; }
+      32%, 100% { opacity: 1; stroke-dashoffset: 0; }
     }
     @keyframes draw-v1 {
-      0%, 10% { opacity: 1; stroke-dashoffset: 0; animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      14.5% { opacity: 0; stroke-dashoffset: 0; }
-      14.8%, 51.5% { opacity: 0; stroke-dashoffset: 130; }
-      52% { opacity: 1; stroke-dashoffset: 130; animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      60%, 100% { opacity: 1; stroke-dashoffset: 0; }
+      0%, 10% { opacity: 1; stroke-dashoffset: 0; }
+      14.5%, 23% { opacity: 0; stroke-dashoffset: 100; }
+      24% { opacity: 1; stroke-dashoffset: 100; }
+      30%, 100% { opacity: 1; stroke-dashoffset: 0; }
     }
     @keyframes draw-v2 {
-      0%, 10% { opacity: 1; stroke-dashoffset: 0; animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      14.5% { opacity: 0; stroke-dashoffset: 0; }
-      14.8%, 67.5% { opacity: 0; stroke-dashoffset: 130; }
-      68% { opacity: 1; stroke-dashoffset: 130; animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      76%, 100% { opacity: 1; stroke-dashoffset: 0; }
+      0%, 10% { opacity: 1; stroke-dashoffset: 0; }
+      14.5%, 31% { opacity: 0; stroke-dashoffset: 100; }
+      32% { opacity: 1; stroke-dashoffset: 100; }
+      38%, 100% { opacity: 1; stroke-dashoffset: 0; }
+    }
+    @keyframes draw-c1 {
+      0%, 10% { opacity: 1; stroke-dashoffset: 0; }
+      14.5%, 37% { opacity: 0; stroke-dashoffset: 120; }
+      38% { opacity: 1; stroke-dashoffset: 120; }
+      46%, 100% { opacity: 1; stroke-dashoffset: 0; }
+    }
+    @keyframes draw-c2 {
+      0%, 10% { opacity: 1; stroke-dashoffset: 0; }
+      14.5%, 51% { opacity: 0; stroke-dashoffset: 220; }
+      52% { opacity: 1; stroke-dashoffset: 220; }
+      62%, 100% { opacity: 1; stroke-dashoffset: 0; }
+    }
+    @keyframes draw-v3 {
+      0%, 10% { opacity: 1; stroke-dashoffset: 0; }
+      14.5%, 63% { opacity: 0; stroke-dashoffset: 100; }
+      64% { opacity: 1; stroke-dashoffset: 100; }
+      70%, 100% { opacity: 1; stroke-dashoffset: 0; }
+    }
+    @keyframes draw-v4 {
+      0%, 10% { opacity: 1; stroke-dashoffset: 0; }
+      14.5%, 73% { opacity: 0; stroke-dashoffset: 100; }
+      74% { opacity: 1; stroke-dashoffset: 100; }
+      80%, 100% { opacity: 1; stroke-dashoffset: 0; }
     }
 
-    @keyframes show-plans {
-      0%, 10% { opacity: 1; transform: translateY(0); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      14.5%, 16.5% { opacity: 0; transform: translateY(4px); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      21%, 100% { opacity: 1; transform: translateY(0); }
+    @keyframes show-top {
+      0%, 10% { opacity: 1; }
+      14.5%, 17% { opacity: 0; }
+      21%, 100% { opacity: 1; }
     }
-    @keyframes pop-d0 {
-      0%, 10% { opacity: 1; transform: scale(1); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      14.5%, 25.5% { opacity: 0; transform: scale(0.75); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      29.5%, 100% { opacity: 1; transform: scale(1); }
+    @keyframes show-assign {
+      0%, 10% { opacity: 1; }
+      14.5%, 23% { opacity: 0; }
+      28%, 100% { opacity: 1; }
     }
-    @keyframes show-t2 {
-      0%, 10% { opacity: 1; transform: translateY(0); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      14.5%, 26.5% { opacity: 0; transform: translateY(4px); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      30.5%, 100% { opacity: 1; transform: translateY(0); }
+    @keyframes show-launch {
+      0%, 10% { opacity: 1; }
+      14.5%, 34% { opacity: 0; }
+      40%, 100% { opacity: 1; }
     }
-    @keyframes show-failover {
-      0%, 10% { opacity: 1; transform: translateY(0); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      14.5%, 33.5% { opacity: 0; transform: translateY(4px); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      38.5%, 100% { opacity: 1; transform: translateY(0); }
+    @keyframes show-switch {
+      0%, 10% { opacity: 1; }
+      14.5%, 47% { opacity: 0; }
+      53%, 100% { opacity: 1; }
     }
-    @keyframes pop-d1 {
-      0%, 10% { opacity: 1; transform: scale(1); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      14.5%, 49.5% { opacity: 0; transform: scale(0.75); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      53%, 100% { opacity: 1; transform: scale(1); }
+    @keyframes show-done {
+      0%, 10% { opacity: 1; }
+      14.5%, 64% { opacity: 0; }
+      70%, 100% { opacity: 1; }
     }
-    @keyframes show-t7 {
-      0%, 10% { opacity: 1; transform: translateY(0); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      14.5%, 50% { opacity: 0; transform: translateY(4px); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      54.5%, 100% { opacity: 1; transform: translateY(0); }
-    }
-    @keyframes pop-d2 {
-      0%, 10% { opacity: 1; transform: scale(1); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      14.5%, 58.5% { opacity: 0; transform: scale(0.75); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      62.5%, 100% { opacity: 1; transform: scale(1); }
-    }
-    @keyframes pop-d3 {
-      0%, 10% { opacity: 1; transform: scale(1); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      14.5%, 65.5% { opacity: 0; transform: scale(0.75); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      69.5%, 100% { opacity: 1; transform: scale(1); }
-    }
-    @keyframes pop-d4 {
-      0%, 10% { opacity: 1; transform: scale(1); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      14.5%, 74.5% { opacity: 0; transform: scale(0.75); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      78.5%, 100% { opacity: 1; transform: scale(1); }
-    }
-    @keyframes show-t8 {
-      0%, 10% { opacity: 1; transform: translateY(0); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      14.5%, 75.5% { opacity: 0; transform: translateY(4px); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      80%, 100% { opacity: 1; transform: translateY(0); }
+    @keyframes show-ver {
+      0%, 10% { opacity: 1; }
+      14.5%, 74% { opacity: 0; }
+      80%, 100% { opacity: 1; }
     }
 
-    @keyframes travel-down {
-      0%, 51.5% { opacity: 0; transform: translateY(0px); }
-      52.5% { opacity: 1; transform: translateY(0px); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      59.5% { opacity: 1; transform: translateY(130px); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      61.5%, 100% { opacity: 0; transform: translateY(130px); }
+    @keyframes travel-1 {
+      0%, 23% { opacity: 0; transform: translateY(0px); }
+      24% { opacity: 1; transform: translateY(0px); }
+      29.5% { opacity: 1; transform: translateY(100px); }
+      31%, 100% { opacity: 0; transform: translateY(100px); }
     }
-    @keyframes travel-up {
-      0%, 67.5% { opacity: 0; transform: translateY(0px); }
-      68.5% { opacity: 1; transform: translateY(0px); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      75.5% { opacity: 1; transform: translateY(-130px); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      77.5%, 100% { opacity: 0; transform: translateY(-130px); }
+    @keyframes travel-2 {
+      0%, 31% { opacity: 0; transform: translateY(0px); }
+      32% { opacity: 1; transform: translateY(0px); }
+      37.5% { opacity: 1; transform: translateY(100px); }
+      39%, 100% { opacity: 0; transform: translateY(100px); }
+    }
+    @keyframes travel-3 {
+      0%, 63% { opacity: 0; transform: translateY(0px); }
+      64% { opacity: 1; transform: translateY(0px); }
+      69.5% { opacity: 1; transform: translateY(-100px); }
+      71%, 100% { opacity: 0; transform: translateY(-100px); }
+    }
+    @keyframes travel-4 {
+      0%, 73% { opacity: 0; transform: translateY(0px); }
+      74% { opacity: 1; transform: translateY(0px); }
+      79.5% { opacity: 1; transform: translateY(-100px); }
+      81%, 100% { opacity: 0; transform: translateY(-100px); }
     }
 
     @keyframes cap-0 {
-      0%, 18% { opacity: 1; transform: translateY(0); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      20.5%, 83.5% { opacity: 0; transform: translateY(4px); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      86.5%, 100% { opacity: 1; transform: translateY(0); }
+      0%, 18% { opacity: 1; }
+      20%, 84% { opacity: 0; }
+      87%, 100% { opacity: 1; }
     }
     @keyframes cap-1 {
-      0%, 19.5% { opacity: 0; transform: translateY(4px); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      22.5%, 32.5% { opacity: 1; transform: translateY(0); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      35%, 100% { opacity: 0; transform: translateY(4px); }
+      0%, 19% { opacity: 0; }
+      22%, 38% { opacity: 1; }
+      41%, 100% { opacity: 0; }
     }
     @keyframes cap-2 {
-      0%, 34% { opacity: 0; transform: translateY(4px); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      37%, 48% { opacity: 1; transform: translateY(0); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      50.5%, 100% { opacity: 0; transform: translateY(4px); }
+      0%, 40% { opacity: 0; }
+      43%, 59% { opacity: 1; }
+      62%, 100% { opacity: 0; }
     }
     @keyframes cap-3 {
-      0%, 49.5% { opacity: 0; transform: translateY(4px); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      52.5%, 64% { opacity: 1; transform: translateY(0); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      66.5%, 100% { opacity: 0; transform: translateY(4px); }
+      0%, 61% { opacity: 0; }
+      64%, 72% { opacity: 1; }
+      74%, 100% { opacity: 0; }
     }
     @keyframes cap-4 {
-      0%, 65.5% { opacity: 0; transform: translateY(4px); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-      68.5%, 82.5% { opacity: 1; transform: translateY(0); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-      85%, 100% { opacity: 0; transform: translateY(4px); }
+      0%, 73% { opacity: 0; }
+      75%, 84% { opacity: 1; }
+      86%, 100% { opacity: 0; }
     }
 
     @media (prefers-reduced-motion: reduce) {
-      #l1, #l2, #l3, #l4, #v1, #v2,
-      #t1, #t2, #t3, #t4, #t5, #t6, #t7, #t8,
-      #d0, #d1, #d2, #d3, #d4,
-      #dot1, #dot2,
+      #l-hub, #l-sm, #l-c1, #l-c2, #v1, #v2, #v3, #v4,
+      #t-hub, #t-sm, #t-task, #t-c1, #t-q, #t-sw, #t-c2, #t-done, #t-ver,
+      #d1, #d2, #d3, #d4, #d-sw, #d5, #d6, #d7, #d8,
+      #dot1, #dot2, #dot3, #dot4,
       #c0, #c1, #c2, #c3, #c4 {
         animation: none !important;
       }
@@ -237,52 +237,62 @@
 
   <rect x="0.5" y="0.5" width="719" height="499" rx="12" fill="#141413" stroke="#282825" stroke-width="1"/>
 
-  <!-- Subtle static guide rails so reset never flashes blank -->
-  <line x1="172" y1="138" x2="696" y2="138" stroke="#262624" stroke-width="2"/>
-  <line x1="172" y1="288" x2="696" y2="288" stroke="#262624" stroke-width="2"/>
-  <line x1="172" y1="388" x2="696" y2="388" stroke="#262624" stroke-width="2"/>
+  <!-- Static guide rails -->
+  <line x1="172" y1="128" x2="696" y2="128" stroke="#262624" stroke-width="2"/>
+  <line x1="172" y1="248" x2="696" y2="248" stroke="#262624" stroke-width="2"/>
+  <line x1="172" y1="368" x2="696" y2="368" stroke="#262624" stroke-width="2"/>
 
   <!-- Static labels -->
   <text class="tag" x="696" y="34" text-anchor="end">illustration</text>
-  <text class="row-label" x="24" y="145" text-anchor="start">hub</text>
-  <text class="row-label" x="24" y="295" text-anchor="start">backend</text>
-  <text class="row-label" x="24" y="395" text-anchor="start">frontend</text>
+  <text class="row-label" x="24" y="132" text-anchor="start">hub</text>
+  <text id="t-hub" class="meta" x="24" y="156" text-anchor="start">first mate</text>
+  <text class="row-label" x="24" y="252" text-anchor="start">backend</text>
+  <text id="t-sm" class="meta" x="24" y="276" text-anchor="start">second mate</text>
+  <text class="row-label" x="24" y="372" text-anchor="start">crew-1</text>
+  <text class="meta" x="24" y="396" text-anchor="start">crew mate</text>
 
-  <!-- Connectors -->
-  <path id="v1" class="line-v1" d="M448 148 L448 278" stroke="#97978f" stroke-width="4" stroke-linecap="round" fill="none"/>
-  <path id="v2" class="line-v2" d="M594 278 L594 148" stroke="#97978f" stroke-width="4" stroke-linecap="round" fill="none"/>
+  <!-- Vertical handoff connectors -->
+  <path id="v1" class="line-v1" d="M226 138 L226 238" stroke="#97978f" stroke-width="4" stroke-linecap="round" fill="none"/>
+  <path id="v2" class="line-v2" d="M294 258 L294 358" stroke="#97978f" stroke-width="4" stroke-linecap="round" fill="none"/>
+  <path id="v3" class="line-v3" d="M604 358 L604 258" stroke="#97978f" stroke-width="4" stroke-linecap="round" fill="none"/>
+  <path id="v4" class="line-v4" d="M664 238 L664 138" stroke="#97978f" stroke-width="4" stroke-linecap="round" fill="none"/>
 
   <!-- Thread lines -->
-  <path id="l1" class="line-l1" d="M172 138 L346 138" stroke="#ededea" stroke-width="8" stroke-linecap="round" fill="none"/>
-  <path id="l2" class="line-l2" d="M346 138 L696 138" stroke="#ff6a1f" stroke-width="8" stroke-linecap="round" fill="none"/>
-  <path id="l3" class="line-l3" d="M172 288 L696 288" stroke="#ededea" stroke-width="8" stroke-linecap="round" fill="none"/>
-  <path id="l4" class="line-l4" d="M172 388 L696 388" stroke="#ededea" stroke-width="8" stroke-linecap="round" fill="none"/>
+  <path id="l-hub" class="line-hub" d="M172 128 L696 128" stroke="#ededea" stroke-width="8" stroke-linecap="round" fill="none"/>
+  <path id="l-sm" class="line-sm" d="M172 248 L696 248" stroke="#ededea" stroke-width="8" stroke-linecap="round" fill="none"/>
+  <path id="l-c1" class="line-c1" d="M294 368 L404 368" stroke="#ededea" stroke-width="8" stroke-linecap="round" fill="none"/>
+  <path id="l-c2" class="line-c2" d="M404 368 L604 368" stroke="#ff6a1f" stroke-width="8" stroke-linecap="round" fill="none"/>
 
   <!-- Travelling connector dots -->
-  <circle id="dot1" cx="448" cy="148" r="6" fill="#ff6a1f"/>
-  <circle id="dot2" cx="594" cy="278" r="6" fill="#ededea"/>
+  <circle id="dot1" cx="226" cy="138" r="6" fill="#ededea"/>
+  <circle id="dot2" cx="294" cy="258" r="6" fill="#ededea"/>
+  <circle id="dot3" cx="604" cy="358" r="6" fill="#ff6a1f"/>
+  <circle id="dot4" cx="664" cy="238" r="6" fill="#ededea"/>
 
   <!-- Nodes -->
-  <circle id="d0" class="node" cx="346" cy="138" r="14" fill="#141413" stroke="#ff6a1f" stroke-width="5"/>
-  <circle id="d1" class="node" cx="448" cy="138" r="10" fill="#141413" stroke="#ff6a1f" stroke-width="5"/>
-  <circle id="d2" class="node" cx="448" cy="288" r="10" fill="#141413" stroke="#ededea" stroke-width="5"/>
-  <circle id="d3" class="node" cx="594" cy="288" r="10" fill="#141413" stroke="#ededea" stroke-width="5"/>
-  <circle id="d4" class="node" cx="594" cy="138" r="10" fill="#141413" stroke="#ff6a1f" stroke-width="5"/>
+  <circle id="d1" class="node" cx="226" cy="128" r="9" fill="#141413" stroke="#ededea" stroke-width="5"/>
+  <circle id="d2" class="node" cx="226" cy="248" r="9" fill="#141413" stroke="#ededea" stroke-width="5"/>
+  <circle id="d3" class="node" cx="294" cy="248" r="9" fill="#141413" stroke="#ededea" stroke-width="5"/>
+  <circle id="d4" class="node" cx="294" cy="368" r="9" fill="#141413" stroke="#ededea" stroke-width="5"/>
+  <circle id="d-sw" class="node" cx="404" cy="368" r="14" fill="#141413" stroke="#ff6a1f" stroke-width="5"/>
+  <circle id="d5" class="node" cx="604" cy="368" r="9" fill="#141413" stroke="#ff6a1f" stroke-width="5"/>
+  <circle id="d6" class="node" cx="604" cy="248" r="9" fill="#141413" stroke="#ededea" stroke-width="5"/>
+  <circle id="d7" class="node" cx="664" cy="248" r="9" fill="#141413" stroke="#ededea" stroke-width="5"/>
+  <circle id="d8" class="node" cx="664" cy="128" r="9" fill="#141413" stroke="#ededea" stroke-width="5"/>
 
   <!-- Dynamic labels -->
-  <text id="t1" class="meta" x="172" y="114" text-anchor="start">claude 31%</text>
-  <text id="t2" class="accent-bold" x="330" y="176" text-anchor="end">6%</text>
-  <text id="t4" class="accent-label" x="346" y="72" text-anchor="middle">plan-failover</text>
-  <text id="t3" class="accent-bold" x="368" y="114" text-anchor="start">devin 88%</text>
-  <text id="t5" class="meta" x="172" y="264" text-anchor="start">codex 71%</text>
-  <text id="t6" class="meta" x="172" y="364" text-anchor="start">grok 92%</text>
-  <text id="t7" class="event-label" x="432" y="222" text-anchor="end">TASK checkout-bug</text>
-  <text id="t8" class="event-label" x="696" y="334" text-anchor="end">DONE, 42 tests pass</text>
+  <text id="t-task" class="event-label" x="244" y="194" text-anchor="start">TASK checkout-bug</text>
+  <text id="t-c1" class="meta" x="308" y="346" text-anchor="start">claude</text>
+  <text id="t-q" class="accent-bold" x="386" y="408" text-anchor="end">429</text>
+  <text id="t-sw" class="accent-label" x="424" y="408" text-anchor="start">watch: switch plan</text>
+  <text id="t-c2" class="accent-bold" x="424" y="346" text-anchor="start">codex 71%</text>
+  <text id="t-done" class="event-label" x="590" y="298" text-anchor="end">DONE + 42 tests</text>
+  <text id="t-ver" class="event-label" x="646" y="194" text-anchor="end">verified</text>
 
   <!-- Captions -->
-  <text id="c0" class="caption" x="24" y="464" text-anchor="start">One line per agent thread</text>
-  <text id="c1" class="caption" x="24" y="464" text-anchor="start">The Hub's plan runs low</text>
-  <text id="c2" class="caption" x="24" y="464" text-anchor="start">plan-failover moves it to another plan</text>
-  <text id="c3" class="caption" x="24" y="464" text-anchor="start">The Hub hands backend a task</text>
-  <text id="c4" class="caption" x="24" y="464" text-anchor="start">It comes back with evidence</text>
+  <text id="c0" class="caption" x="24" y="464" text-anchor="start">One thread to talk to, three levels underneath</text>
+  <text id="c1" class="caption" x="24" y="464" text-anchor="start">Hub assigns a contracted task down the crew</text>
+  <text id="c2" class="caption" x="24" y="464" text-anchor="start">crew-1 hits quota; watch switches its plan</text>
+  <text id="c3" class="caption" x="24" y="464" text-anchor="start">crew-1 finishes; backend verifies the evidence</text>
+  <text id="c4" class="caption" x="24" y="464" text-anchor="start">Hub delivers the checked result</text>
 </svg>

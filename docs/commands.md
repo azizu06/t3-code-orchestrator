@@ -1,10 +1,37 @@
 # Commands
 
+## Front command: `first-mate`
+
+`first-mate` is the unified CLI for hierarchy setup, task contracts, zero-token supervision, bounded recovery and session restarts.
+
+| Subcommand | Purpose |
+| --- | --- |
+| `first-mate init` | Check requirements, preview opt-ins (dry run by default), install role files (`roles/*.md`), initialize `handoffs.sqlite` (`0600`), and optionally create or adopt Hub and Second Mate threads. Supports `--apply`, `--undo`, `--interactive`, `--runtime-mode`, and `--json`. |
+| `first-mate doctor` | Verify Python, Node, T3 CLI, config validity, role files, ledger `0600` permissions, live T3 `/mcp` capability gate, thread bindings, and optional hook registration. |
+| `first-mate start --role <role>` | Rebuild session state for a fresh or restarted First Mate (`hub`) or Second Mate from disk and live T3 state (open tasks, unread reports with exact `--revision`, open questions with text, unresolved incidents, queued wakes). |
+| `first-mate status` | One-screen summary of T3 reachability, automation state, tasks waiting on a person, in-flight work, and failed/blocked tasks. |
+| `first-mate task create` | Create a contracted task in `handoffs.sqlite` (validates `goal`, `done_when`, `allowed_scope`, `effects`, `delivery`, `retry_limit`, depth `<= 2`, and optional `approval_quote`). |
+| `first-mate task launch` | Assign a Second Mate task to its bound thread or launch a contracted Crew Mate thread (gated by `opt_ins.create_threads`, default `runtime_mode: approval-required`). |
+| `first-mate task ack\|update\|ask\|blocked\|done\|fail` | Record typed protocol envelopes on the task. `done` requires at least one non-empty `Evidence:` line. |
+| `first-mate task answer` | Route an answer back down the `ASK` path and reply to the pending T3 question request. |
+| `first-mate task verify` | Record parent verification on an exact `--revision` (`--passed`, `--failed`, or `--run-checks` for executable `command`/`file` checks). |
+| `first-mate task deliver` | Mark a `verified` task `delivered` to the person. Refuses `reported` or unverified tasks. |
+| `first-mate task list\|show` | Inspect tasks, attempts and recorded envelopes. |
+| `first-mate watch` | Run one zero-token supervision cycle (`--report-only` by default unless opted in or `--apply`). |
+| `first-mate recover <task_id>` | Inspect or run the five-step recovery ladder for one task (honors `opt_ins` unless overridden). |
+| `first-mate wake list\|ack` | List or acknowledge queued wakes for a role. |
+| `first-mate incidents` | Inspect open and cleared watcher incidents with their trigger cause (`--open-only`, `--json`). |
+| `first-mate demo` | Run an offline end-to-end demo (contract gate, quota failover, verification) on `FakeT3Client` with zero tokens. |
+
+## Supporting commands
+
+All fourteen lower-level commands remain available and share config and state under `~/.config/t3-orchestrator/` and `~/.local/state/t3-orchestrator/`.
+
 | Command | Role |
 | --- | --- |
 | `agent-route` | Deterministic model and effort selection from task difficulty or three-axis score, plus `--pick` quota ranking and `--check-rules` / `--repair-rules`. |
 | `t3-delegate-guard` | Pre-tool hook for Claude Code, Codex, Devin, and `acp-mcp-call` shell calls. Validates targets, `T3-PIN` lines, policy exclusions, and fresh quota floors. |
-| `plan-failover` | Quota rotation and single-shot limit recovery for managed Hub and Second Mate threads with no model calls. Supports `--dry-run`, `--watch-active`, and `--check-adapter`. |
+| `plan-failover` | Quota rotation and single-shot limit recovery for managed Hub and Second Mate threads via the local T3 bundle (macOS). Supports `--dry-run`, `--watch-active`, and `--check-adapter`. |
 | `agent-dispatch` | Locked multi-plan CLI worker dispatcher with SHA-256 replay protection, exclusive resource leases, and single-slot Antigravity locking. |
 | `plan-worker` | Bounded Grok and Gemini CLI worker runner that strips metered API keys and writes checksummed receipts. Uses provider non-interactive approval flags, so only run scoped trusted tasks with it. |
 | `crew-batch` | Bounded DAG scheduler for up to 3 concurrent read-only local analyses with dependency acceptance checks and rechecks on completion. Passes `--read-only` to `agent-dispatch` so only CLIs with enforced read-only modes run. |
@@ -19,17 +46,23 @@
 
 ## A handoff
 
-`mate-message` builds each message and reserves it in the ledger. The thread that called it does the sending.
+`first-mate task` validates contracts, records every envelope in `handoffs.sqlite`, and enforces parent verification before delivery.
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#ededea', 'primaryTextColor': '#141413', 'primaryBorderColor': '#77776f', 'lineColor': '#77776f', 'actorLineColor': '#77776f', 'signalColor': '#77776f', 'signalTextColor': '#77776f', 'noteBkgColor': '#ededea', 'noteTextColor': '#141413', 'noteBorderColor': '#77776f'}}}%%
 sequenceDiagram
-    participant H as Hub
-    participant L as mate-message
-    participant M as Second Mate
-    H->>L: TASK checkout-bug
-    Note over L: reserved in the ledger
-    H->>M: send the built message
-    M->>L: DONE with an Evidence line
-    M->>H: send the built reply
+    participant H as First Mate (hub)
+    participant S as Second Mate
+    participant C as Crew Mate
+    participant L as handoffs.sqlite
+    H->>L: task create (contract validated)
+    H->>S: TASK checkout-bug
+    S->>C: TASK checkout-bug-fix
+    C->>L: ACK, then DONE + Evidence
+    Note over L: state = reported (unverified)
+    S->>L: task verify --revision rev --passed
+    Note over L: state = verified
+    S->>H: DONE + checked Evidence
+    H->>L: task deliver
+    Note over L: state = delivered
 ```
