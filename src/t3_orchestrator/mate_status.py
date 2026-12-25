@@ -87,6 +87,8 @@ def reconcile(messages, now):
                 ticket.pop("waiting_since", None)
                 ticket.update(state="active", updated=stamp)
             continue
+        if kind == "UPDATE" and sender == "hub" and ticket and ticket["owner"] == target:
+            continue
         if not ticket or sender != ticket["owner"] or target != "hub" or ticket["state"] == "reported":
             alerts.append("unmatched or repeated reply " + key)
             disputed.add(key)
@@ -230,7 +232,13 @@ def inspect(db, ids, group, now, observed=None, ledger=None):
                 token = mid.rsplit(":thread-send:", 1)[-1] if ":thread-send:mate-" in mid else None
                 fp = digest([names[source], ident, token, body])
                 when = datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
-                if ledger is not None and tag:
+                hub_update = bool(
+                    tag
+                    and names[source] == "hub"
+                    and tag.group(1) == "hub"
+                    and tag.group(2) == "UPDATE"
+                )
+                if ledger is not None and tag and not hub_update:
                     key = tag.group(3)
                     if not token or expected.get(fp) != key or fp in accepted:
                         alerts.append("unbound handoff " + key)

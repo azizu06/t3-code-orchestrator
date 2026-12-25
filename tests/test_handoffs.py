@@ -1,6 +1,7 @@
 """Tests for handoff envelopes, intent ledger reservations, quote validation, and reviews."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sqlite3
@@ -92,6 +93,111 @@ class HandoffTests(unittest.TestCase):
             handoffs.escalate(root, inbox, {"alerts": [], "roles_complete": False}, now=1180)
             state = json.loads((root / "incidents.json").read_text())
             self.assertEqual(len(state), 1)
+
+    def test_hub_update_does_not_block_owner_done(self):
+        msgs = [
+            (100, "hub", "backend", "[hub] TASK: [id=t1] Build endpoint"),
+            (110, "hub", "backend", "[hub] UPDATE: [id=t1] Prioritize the API path"),
+        ]
+        scanned = mate_status.reconcile(msgs, now=200)
+        self.assertEqual(scanned["disputed"], [])
+        self.assertEqual(
+            scanned["tickets"]["t1"],
+            {"owner": "backend", "state": "assigned", "updated": 100},
+        )
+        state = self.base_state(tickets=scanned["tickets"], disputed=scanned["disputed"])
+        env = mate_message.build(IDS, state, "backend", "hub", "DONE", "t1", "Built.\nEvidence: pytest green")
+        self.assertIn("[backend] DONE: [id=t1]", env["message"])
+
+        msgs.append((120, "backend", "hub", "[backend] DONE: [id=t1] Built.\nEvidence: pytest green"))
+        final = mate_status.reconcile(msgs, now=200)
+        self.assertEqual(final["tickets"]["t1"]["state"], "reported")
+        self.assertEqual(final["disputed"], [])
+
+    def test_scanned_hub_update_does_not_block_owner_done(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript(
+            """
+            CREATE TABLE orchestration_v2_projection_threads(
+                thread_id TEXT, title TEXT, project_id TEXT, provider_instance_id TEXT,
+                active_provider_thread_id TEXT, payload_json TEXT, created_at TEXT, archived_at TEXT, deleted_at TEXT);
+            CREATE TABLE orchestration_v2_projection_runs(
+                thread_id TEXT, run_id TEXT, ordinal INTEGER, status TEXT, provider_instance_id TEXT,
+                requested_at TEXT, payload_json TEXT);
+            CREATE TABLE orchestration_v2_projection_runtime_requests(thread_id TEXT, status TEXT);
+            CREATE TABLE orchestration_v2_projection_subagents(
+                thread_id TEXT, child_thread_id TEXT, subagent_id TEXT, provider_instance_id TEXT,
+                status TEXT, completion_delivery_state TEXT, origin TEXT, started_at TEXT,
+                completed_at TEXT, updated_at TEXT, payload_json TEXT);
+            CREATE TABLE orchestration_v2_projection_messages(
+                thread_id TEXT, message_id TEXT, run_id TEXT, role TEXT, streaming INTEGER,
+                created_at TEXT, payload_json TEXT);
+            """
+        )
+        group = "00000000-0000-4000-8000-000000000010"
+
+        def iso(epoch):
+            return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        for name, ident in IDS.items():
+            db.execute(
+                "INSERT INTO orchestration_v2_projection_threads VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    ident,
+                    name,
+                    "project",
+                    "codex",
+                    None,
+                    json.dumps({"group": {"id": group}, "modelSelection": {"model": "gpt-6.2-sol"}}),
+                    iso(90),
+                    None,
+                    None,
+                ),
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            assignment = mate_message.build(IDS, self.base_state(), "hub", "backend", "TASK", "t1", "Build endpoint")
+            handoffs.reserve(root, "t1", "hub", "backend", "TASK", None, assignment)
+            db.execute(
+                "INSERT INTO orchestration_v2_projection_messages VALUES (?,?,?,?,?,?,?)",
+                (
+                    IDS["backend"],
+                    "message:mcp:c:thread-send:" + assignment["clientRequestId"],
+                    "run-1",
+                    "user",
+                    0,
+                    iso(100),
+                    json.dumps({"senderThreadId": IDS["hub"], "text": assignment["message"]}),
+                ),
+            )
+            db.execute(
+                "INSERT INTO orchestration_v2_projection_messages VALUES (?,?,?,?,?,?,?)",
+                (
+                    IDS["backend"],
+                    "message:manual-hub-update",
+                    "run-2",
+                    "user",
+                    0,
+                    iso(110),
+                    json.dumps(
+                        {
+                            "senderThreadId": IDS["hub"],
+                            "text": "[hub] UPDATE: [id=t1] Prioritize the API path",
+                        }
+                    ),
+                ),
+            )
+
+            scanned = mate_status.inspect(db, IDS, group, 200, set(), root)
+            self.assertEqual(scanned["disputed"], [])
+            self.assertEqual(
+                scanned["tickets"]["t1"],
+                {"owner": "backend", "state": "assigned", "updated": 100},
+            )
+            env = mate_message.build(IDS, scanned, "backend", "hub", "DONE", "t1", "Built.\nEvidence: pytest green")
+            self.assertIn("[backend] DONE: [id=t1]", env["message"])
 
     def test_reconcile_tracks_questions_answers_and_stalls(self):
         msgs = [
