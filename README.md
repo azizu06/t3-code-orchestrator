@@ -34,7 +34,12 @@ The last command prints a model and effort for a review job, with no setup neede
 Paste this into your coding agent. It follows [AGENTS.md](AGENTS.md), which covers checks, configuration and rollback.
 
 ```text
-Set up t3-code-orchestrator for me. Clone https://github.com/azizu06/t3-code-orchestrator and follow its AGENTS.md. Run the offline checks and dry runs first. Ask me before you schedule anything, turn on live switching or edit my hooks.
+Set up t3-code-orchestrator for me.
+Clone https://github.com/azizu06/t3-code-orchestrator
+and follow its AGENTS.md.
+Run the offline checks and dry runs first.
+Ask me before you schedule anything,
+turn on live switching or edit my hooks.
 ```
 
 ## Real output
