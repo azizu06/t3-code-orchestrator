@@ -562,8 +562,7 @@ async function verbStatus(flags) {
 
 async function verbCapabilities(flags) {
   const { session } = await verifiedSession(flags);
-  const search = typeof flags.search === 'string' ? { search: flags.search } : {};
-  const caps = await session.call('orchestrator_capabilities', search);
+  const caps = await session.call('orchestrator_capabilities', {});
   return { ok: true, ...caps };
 }
 

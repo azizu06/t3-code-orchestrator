@@ -8,7 +8,9 @@ import time
 import unittest
 
 from t3_orchestrator import model_table, outcomes
+from t3_orchestrator import plan_capacity as capacity
 from t3_orchestrator import plan_rules as rules
+from t3_orchestrator import plan_seats as seats
 
 FIXTURES = Path(__file__).parent / "fixtures"
 CONFIG = model_table.load_config()
@@ -33,7 +35,7 @@ def quota(**changes):
 
 
 def context(**changes):
-    return rules.Context(
+    return capacity.Context(
         CONFIG, models(), changes.pop("quota", quota()), changes.pop("history", []), Counter(), {},
         changes.pop("free", 60.0), 48.0,
     )
@@ -167,9 +169,9 @@ class ChoiceTests(unittest.TestCase):
     def test_reviewer_is_another_family_and_fallback_is_another_seat(self):
         for difficulty in ("easy", "medium", "hard", "top"):
             task = self.assigned(context(), difficulty=difficulty)
-            self.assertNotEqual(rules.family(task["pick"]["vendor"]), rules.family(task["reviewer"]["vendor"]))
+            self.assertNotEqual(seats.family(task["pick"]["vendor"]), seats.family(task["reviewer"]["vendor"]))
             self.assertNotEqual(task["pick"]["plan"], task["fallback"]["plan"])
-        self.assertEqual(rules.family("cognition"), rules.family("kimi"))
+        self.assertEqual(seats.family("cognition"), seats.family("kimi"))
 
     def test_our_failures_demote_a_model(self):
         rows = [{"id": str(n), "plan": "devin", "model": "swe-2.1", "at": time.time(), "minutes": 1, "result": r}
@@ -200,7 +202,7 @@ class QuotaTests(unittest.TestCase):
                "runway": runway or {"status": "through_reset"}, "selection": {"spendPriority": 2}}
         item = {"provider": "codex", "state": {"stale": stale}, "quotaSemantics": {"effectiveAvailability": [row]},
                 "windows": [{"id": "weekly", "resetsAt": "2026-12-27T00:00:00Z"}]}
-        return rules.plan_quota(CONFIG, [item], set(ended))["codex"]
+        return capacity.plan_quota(CONFIG, [item], set(ended))["codex"]
 
     def test_spent_stale_short_and_ended_plans_are_blocked(self):
         self.assertIsNone(self.read()["blocked"])
@@ -209,11 +211,11 @@ class QuotaTests(unittest.TestCase):
         self.assertIn("stale", self.read(stale=True)["blocked"])
         self.assertIn("runs out", self.read(runway={"status": "projected_exhaustion", "usableRunwaySeconds": 60})["blocked"])
         self.assertIn("ended", self.read(ended={"codex"})["blocked"])
-        self.assertIn("stale", rules.plan_quota(CONFIG, [])["codex"]["blocked"])
+        self.assertIn("stale", capacity.plan_quota(CONFIG, [])["codex"]["blocked"])
 
     def test_low_memory_stops_new_workers(self):
-        self.assertEqual(rules.room(context(free=24.0))[0], 0)
-        self.assertGreater(rules.room(context(free=60.0))[0], 5)
+        self.assertEqual(capacity.room(context(free=24.0))[0], 0)
+        self.assertGreater(capacity.room(context(free=60.0))[0], 5)
 
 
 class TableTests(unittest.TestCase):

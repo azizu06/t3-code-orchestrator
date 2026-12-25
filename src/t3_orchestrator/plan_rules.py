@@ -2,21 +2,16 @@
 from __future__ import annotations
 
 from collections import Counter
-from contextlib import closing
 from copy import deepcopy
-from dataclasses import dataclass, field
 from graphlib import CycleError, TopologicalSorter
 import json
 import os
-from pathlib import Path
 import re
-import sqlite3
-import subprocess
-import sys
 
-from t3_orchestrator import outcomes, route
-from t3_orchestrator.config import REPO_ROOT, t3_db_path
-from t3_orchestrator.model_table import EFFORTS, TIERS, find
+from t3_orchestrator.config import REPO_ROOT
+from t3_orchestrator.model_table import TIERS
+from t3_orchestrator.plan_capacity import Context
+from t3_orchestrator.plan_seats import assign
 
 KIND_NEEDS = {"computer-use": "gui", "form-fill": "form", "image-gen": "image"}
 SPLIT_REQUIRED = ("id", "title", "task", "kind", "difficulty", "writes", "after", "verify")
@@ -48,23 +43,7 @@ GATED_TEXT = {
 }
 NEGATED = re.compile(r"\b(?:no|not|never|don't|without|nothing|zero|cannot|avoid|stop before|instead of)\b", re.I)
 QUOTED = re.compile(r"[\"\u201c]([^\"\u201c\u201d]{4,600})[\"\u201d]")
-KIN = {"cognition": "kimi"}
 HANDOFF = 2
-
-
-@dataclass
-class Context:
-    config: dict
-    models: list
-    quota: dict
-    history: list = field(default_factory=list)
-    live: Counter = field(default_factory=Counter)
-    busy: dict = field(default_factory=dict)
-    free_percent: float | None = None
-    total_gb: float = 0.0
-
-    def open_plans(self) -> dict:
-        return {plan: row for plan, row in self.quota.items() if not row["blocked"]}
 
 
 def validate(value, schema, root=None, where="plan"):
@@ -174,9 +153,12 @@ def check_order(tasks: list[dict]) -> list[str]:
     return notes
 
 
+def squash(text: str) -> str:
+    return " ".join(text.split()).lower()
+
+
 def approved(action: str, quote: str, brief: str) -> bool:
     """True when the brief holds this quote inside quotation marks and it plainly allows the action."""
-    squash = lambda text: " ".join(text.split()).lower()  # noqa: E731
     wanted = squash(quote)
     return (
         len(wanted) >= 4
@@ -202,128 +184,6 @@ def check_authority(tasks: list[dict], brief: str) -> list[str]:
         if missing:
             task["hold"] = "needs quoted approval to " + ", ".join(missing)
             notes.append(f"{task['id']} is held: it {task['hold']}")
-    return notes
-
-
-def family(vendor: str) -> str:
-    return KIN.get(vendor, vendor)
-
-
-def effort_for(row: dict, wanted: str, config: dict) -> str:
-    """Return the closest supported effort at or under the cap for this line."""
-    caps = config["effort_cap"]
-    ceiling = min(EFFORTS.index(wanted), EFFORTS.index(caps.get(row["line"], caps["*"])))
-    usable = [e for e in row["efforts"] if EFFORTS.index(e) <= ceiling]
-    return usable[-1] if usable else (row["efforts"] or [wanted])[0]
-
-
-def problem(row: dict, task: dict, context: Context) -> str | None:
-    """Return why this model may not take this task, or None."""
-    config, plan = context.config, row["plan"]
-    quota = context.quota.get(plan) or {"blocked": "quota unavailable or stale"}
-    if quota["blocked"]:
-        return quota["blocked"]
-    hosts = [set(config["host_only"][need]) for need in task["needs"]]
-    if any(plan not in host for host in hosts):
-        return f"{plan} has no tools for {', '.join(task['needs'])}"
-    if not row["latest"]:
-        return "a newer version is available"
-    if row["tier"] is None or TIERS.index(row["tier"]) < TIERS.index(task["difficulty"]):
-        return f"no cited score reaches the {task['difficulty']} tier"
-    if task["kind"] == "writing":
-        return None if row["line"] in config["writing_lines"] else "not a writing model"
-    cap = config["cost_cap"].get(task["difficulty"])
-    if cap is not None and (row["relative_cost"] is None or row["relative_cost"] > cap):
-        return f"costs more than {task['difficulty']} work needs"
-    return None
-
-
-def share(context: Context, plan: str) -> float:
-    """Weight a plan by the quota it would leave unused. A plan ahead of its pace gets very little."""
-    priority = context.quota[plan]["priority"] or 0
-    return max(priority, 1.0) if priority > 0 else 0.25
-
-
-def strength(row: dict) -> float:
-    return row["scores"].get("aa", {}).get("score") or row["scores"].get("frontiercode", {}).get("score") or 0
-
-
-def choose(task: dict, context: Context, load: Counter, avoid=lambda row: False) -> dict | None:
-    """Return the best allowed model row for this task given the work already assigned."""
-    rows = [row for row in context.models if not problem(row, task, context) and not avoid(row)]
-    if not rows:
-        return None
-    lines = context.config["writing_lines"]
-
-    def key(row):
-        plan = row["plan"]
-        fit = (row["relative_cost"], -strength(row)) if task["difficulty"] in ("easy", "medium") else (
-            -strength(row), row["relative_cost"])
-        return (
-            outcomes.record(context.history, plan, row["model"], task["kind"])["demoted"],
-            bool(context.config["plans"][plan].get("last")),
-            (load[plan] + 1) / share(context, plan),
-            lines.index(row["line"]) if task["kind"] == "writing" else 0,
-            *fit,
-        )
-
-    return min(rows, key=key)
-
-
-def keeps(row: dict, task: dict, context: Context, load: Counter) -> str | None:
-    """Return why the planner's own pick should give way, or None to keep it."""
-    reason = problem(row, task, context)
-    if reason:
-        return reason
-    if outcomes.record(context.history, row["plan"], row["model"], task["kind"])["demoted"]:
-        return "it failed or refused too often on our recent work"
-    best = choose(task, context, load)
-    plans = context.config["plans"]
-    if plans[row["plan"]].get("last") and not plans[best["plan"]].get("last"):
-        return f"{best['plan']} has quota, so the small {row['plan']} plan is saved"
-    mine, theirs = share(context, row["plan"]), share(context, best["plan"])
-    spare = mine >= 1 and not load[row["plan"]]
-    if not spare and (load[row["plan"]] + 1) / mine > 2 * (load[best["plan"]] + 1) / theirs:
-        return f"{best['plan']} would leave more quota unused"
-    return None
-
-
-def as_route(row: dict, effort: str) -> dict:
-    return {"plan": row["plan"], "model": row["model"], "id": row["id"], "effort": effort, "vendor": row["vendor"]}
-
-
-def assign(task: dict, context: Context, load: Counter) -> list[str]:
-    """Set pick, fallback and reviewer on one task. Keep the planner's valid choices."""
-    notes, config = [], context.config
-    asked = task["pick"]
-    row = find(context.models, asked["plan"], asked["model"]) if asked else None
-    why = "unknown model" if asked and not row else keeps(row, task, context, load) if row else None
-    if why or not row:
-        row = choose(task, context, load)
-        if asked and row:
-            notes.append(f"{task['id']} moved from {asked['plan']} {asked['model']} to {row['plan']} {row['model']}: {why}")
-    if not row:
-        task.update(pick=None, fallback=None, reviewer=None)
-        task.setdefault("hold", "no plan can take it now")
-        return [f"{task['id']} is held: no plan can take it now"]
-    wanted = asked["effort"] if asked else config["effort"][task["difficulty"]]
-    task["pick"] = as_route(row, effort_for(row, wanted, config))
-    load[row["plan"]] += 1
-
-    def second(asked_route, target, avoid, prefer):
-        found = find(context.models, asked_route["plan"], asked_route["model"]) if asked_route else None
-        if not found or avoid(found) or problem(found, target, context):
-            found = choose(target, context, load, lambda r: avoid(r) or not prefer(r)) or choose(target, context, load, avoid)
-        level = asked_route["effort"] if asked_route else config["effort"][target["difficulty"]]
-        return as_route(found, effort_for(found, level, config)) if found else None
-
-    same_seat = lambda r: (r["plan"], r["model"]) == (row["plan"], row["model"])  # noqa: E731
-    task["fallback"] = second(task["fallback"], task, same_seat, lambda r: r["plan"] != row["plan"])
-    level = max(task["difficulty"], "medium", key=TIERS.index)
-    review = {**task, "kind": "review", "difficulty": level, "needs": []}
-    task["reviewer"] = second(
-        task["reviewer"], review, lambda r: family(r["vendor"]) == family(row["vendor"]), lambda r: r["plan"] != row["plan"]
-    )
     return notes
 
 
@@ -358,90 +218,3 @@ def check(tasks: list[dict], brief: str, context: Context, joinable: bool = True
     for task in sorted(tasks, key=lambda t: -TIERS.index(t["difficulty"])):
         notes += assign(task, context, load)
     return notes
-
-
-def plan_quota(config: dict, providers: list, ended: set | None = None) -> dict:
-    """Return {plan: {percent, priority, resets_at, blocked}} from live quota rows."""
-    ended = route.ended_providers() if ended is None else ended
-    by_name = {item.get("provider"): item for item in providers}
-    result = {}
-    for plan, settings in config["plans"].items():
-        item = by_name.get(plan) or {}
-        rows = (item.get("quotaSemantics") or {}).get("effectiveAvailability") or []
-        row = next((r for r in rows if r.get("scope") == settings["scope"]), {})
-        percent, runway = row.get("effectivePercentRemaining"), row.get("runway") or {}
-        limits = set(row.get("limitingWindowIds") or [])
-        resets = sorted(w["resetsAt"] for w in item.get("windows") or [] if w.get("id") in limits and w.get("resetsAt"))
-        blocked = None
-        if (item.get("state") or {}).get("stale") or percent is None:
-            blocked = "quota unavailable or stale"
-        elif plan in ended:
-            blocked = "the plan has ended"
-        elif percent <= 0 or runway.get("status") == "exhausted_now":
-            blocked = "quota spent"
-        elif percent < settings["floor"]:
-            blocked = f"{percent}% left, needs {settings['floor']}%"
-        elif (
-            runway.get("status") == "projected_exhaustion"
-            and (runway.get("usableRunwaySeconds") or 0) < config["min_runway_seconds"]
-        ):
-            blocked = "quota runs out before the work would finish"
-        result[plan] = {
-            "percent": percent,
-            "priority": (row.get("selection") or {}).get("spendPriority"),
-            "resets_at": resets[0] if resets else None,
-            "blocked": blocked,
-        }
-    return result
-
-
-def memory() -> tuple[float | None, float]:
-    """Return (free percent, total GB) for this machine."""
-    try:
-        if sys.platform == "darwin":
-            text = subprocess.run(["/usr/bin/memory_pressure", "-Q"], capture_output=True, text=True, timeout=10).stdout
-            total = int(subprocess.run(["/usr/sbin/sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=5).stdout)
-            return float(re.search(r"free percentage: (\d+)%", text)[1]), total / 2**30
-        fields = dict(re.findall(r"^(\w+):\s+(\d+)", Path("/proc/meminfo").read_text(), re.M))
-        total = int(fields["MemTotal"])
-        return 100 * int(fields["MemAvailable"]) / total, total / 2**20
-    except (OSError, TypeError, ValueError, KeyError, subprocess.SubprocessError):
-        return None, 0.0
-
-
-def live_workers(config: dict) -> Counter:
-    """Count running T3 child tasks per plan from T3's read-only projection."""
-    by_provider = {plan["provider"]: name for name, plan in config["plans"].items() if plan.get("provider")}
-    path, live = t3_db_path(), Counter()
-    if path.is_file():
-        try:
-            with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)) as db:
-                for provider, count in db.execute(
-                    "SELECT provider_instance_id, count(*) FROM orchestration_v2_projection_subagents "
-                    "WHERE status IN ('running','queued','starting','preparing') GROUP BY 1"
-                ):
-                    if provider in by_provider:
-                        live[by_provider[provider]] += count
-        except sqlite3.Error:
-            pass
-    return live
-
-
-def room(context: Context) -> tuple[int, str | None]:
-    """Return how many workers memory allows now, and the reason when it allows none."""
-    limits = context.config["memory"]
-    if context.free_percent is None:
-        return 1, "free memory is unknown, so one worker at a time"
-    spare = context.free_percent - limits["min_free_percent"]
-    if spare < 0:
-        return 0, f"{context.free_percent:.0f}% memory free, needs {limits['min_free_percent']}%"
-    return max(1, int(spare / 100 * context.total_gb / limits["gb_per_task"])), None
-
-
-def context_now(config: dict, models: list, busy: dict | None = None) -> Context:
-    free, total = memory()
-    try:
-        quota = plan_quota(config, route.quota_providers())
-    except ValueError:
-        quota = plan_quota(config, [])
-    return Context(config, models, quota, outcomes.read(), live_workers(config), busy or {}, free, total)

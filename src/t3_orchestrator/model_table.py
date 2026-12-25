@@ -19,6 +19,7 @@ SPEED = re.compile(r"-(?:fast|priority|lightning)$")
 ROW = re.compile(r"^  (\S+)\s{2,}.*\[(.*)\]\s*$")
 FAMILY = re.compile(r"^(\S.*) \(([a-z0-9.-]+)\)$")
 MAX_AGE = 86400
+EXTRA_SEARCHES = ["claude-sonnet", "claude-haiku", "gpt-6-2", "gpt-6-1", "gemini-helium"]
 
 
 def load_config() -> dict:
@@ -93,13 +94,13 @@ def parse_capabilities(payload: dict, plans: dict) -> dict:
     return found
 
 
-def t3_capabilities(search: str | None = None) -> dict:
-    command = ["node", str(JS_DIR / "t3-mcp.mjs"), "capabilities"] + (["--search", search] if search else [])
-    done = subprocess.run(command, capture_output=True, text=True, timeout=45)
-    payload = json.loads(done.stdout)
-    if done.returncode or not payload.get("ok"):
+def t3_capabilities(searches: list[str]) -> list[dict]:
+    """Return T3's short catalog and one reply per search term."""
+    command = ["node", str(JS_DIR / "t3-catalog.mjs"), *searches]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    if done.returncode:
         raise ValueError("T3 returned no model catalog")
-    return payload
+    return json.loads(done.stdout)
 
 
 def devin_models() -> str:
@@ -192,10 +193,8 @@ def table(config: dict, refresh: bool = False) -> dict:
         return saved
     try:
         text = devin_models()
-        lines = sorted({line_version(name)[0].split("-")[0] for name in parse_devin(text)} - {"fusion"})
-        fresh = build(config, [t3_capabilities()] + [t3_capabilities(line) for line in lines] + [
-            t3_capabilities(line) for line in ("claude-sonnet", "claude-haiku", "gpt-6-2", "gpt-6-1", "gemini-helium")
-        ], text)
+        lines = {line_version(name)[0].split("-")[0] for name in parse_devin(text)} - {"fusion"}
+        fresh = build(config, t3_capabilities(sorted(lines) + EXTRA_SEARCHES), text)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         if saved:
             return saved

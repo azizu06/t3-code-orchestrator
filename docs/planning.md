@@ -5,7 +5,7 @@
 | Layer | What it does | File |
 | --- | --- | --- |
 | Planner | One model call with no tools. It returns JSON and exits. | `planner.py`, `data/plan.schema.json` |
-| Rule checker | Code that rejects, delays or re-ranks the plan. It never adds permission. | `plan_rules.py`, `data/planner.json` |
+| Rule checker | Code that rejects, delays or re-ranks the plan. It never adds permission. | `plan_rules.py`, `plan_seats.py`, `plan_capacity.py`, `data/planner.json` |
 
 ```sh
 agent-plan plan brief.md --dir ~/code/project   # plan and check; launches nothing

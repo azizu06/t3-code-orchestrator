@@ -13,7 +13,7 @@ dependencies = []
 
 [project.scripts]
 agent-dispatch = "t3_orchestrator.route_worker:main"
-agent-plan = "t3_orchestrator.plan_run:main"
+agent-plan = "t3_orchestrator.plan_cli:main"
 agent-route = "t3_orchestrator.route:main"
 crew-batch = "t3_orchestrator.crew_batch:main"
 first-mate = "t3_orchestrator.first_mate:main"

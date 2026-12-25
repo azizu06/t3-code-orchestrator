@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from t3_orchestrator import outcomes, plan_run, planner, route
+from t3_orchestrator import outcomes, plan_cli, plan_run, planner, route
 from tests.test_plan_rules import CONFIG, context, piece, quota, wait
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples/config"
@@ -248,7 +248,7 @@ class RunTests(unittest.TestCase):
         run = self.create()
         (self.root / "disabled").touch()
         with contextlib.redirect_stderr(io.StringIO()) as errors:
-            self.assertEqual(plan_run.main(["next", run["id"]]), 2)
+            self.assertEqual(plan_cli.main(["next", run["id"]]), 2)
         self.assertIn("paused", errors.getvalue())
 
 

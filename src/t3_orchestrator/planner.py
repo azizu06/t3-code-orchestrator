@@ -11,7 +11,9 @@ import time
 
 from t3_orchestrator import outcomes, plan_worker
 from t3_orchestrator.config import local_bin_dir, state_dir
-from t3_orchestrator.plan_rules import Context, effort_for, load_plan
+from t3_orchestrator.plan_capacity import Context
+from t3_orchestrator.plan_rules import load_plan
+from t3_orchestrator.plan_seats import effort_for
 from t3_orchestrator.provider_cli import provider_cli
 from t3_orchestrator.route_worker import subscription_env
 

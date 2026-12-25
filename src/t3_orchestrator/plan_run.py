@@ -1,36 +1,27 @@
 """Turn a brief into parallel work: plan once, check the plan, launch what is ready, track the rest."""
 from __future__ import annotations
 
-import argparse
 from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
-import shlex
-import sys
 import time
 
 from t3_orchestrator import model_table, outcomes, planner, route
+from t3_orchestrator import plan_capacity as capacity
 from t3_orchestrator import plan_rules as rules
-from t3_orchestrator.config import config_dir, state_dir
+from t3_orchestrator import plan_seats as seats
+from t3_orchestrator.config import state_dir
 from t3_orchestrator.dispatch_guard import claim
+from t3_orchestrator.plan_message import launch_call
 from t3_orchestrator.route_worker import save
 
 RUN_ID = re.compile(r"^[a-z0-9-]{6,60}$")
-ROLES = {"research": "research", "review": "review", "ui": "design"}
 ACTIVE = ("running", "reviewing")
 FINISHED = ("done", "review", "reviewing")
-WORKER_RULES = (
-    "You own one piece of a larger brief. Do only this piece, do it yourself, and start no other agents.\n"
-    "Change only the listed paths. Take no outside action (send, submit, post, publish, spend, delete, merge, deploy) "
-    "unless it is listed as approved below. Included quota only.\n"
-    "If the piece is much larger than described, stop and report BIGGER with what you found.\n"
-    "Finish with what you did, the proof, the files changed and anything open."
-)
 
 
 def runs_root() -> Path:
@@ -105,7 +96,7 @@ def create(brief: str, directory: str, kind: str, difficulty: str, split=None, s
     config = context.config if context else model_table.load_config()
     if len(brief) > config["brief_chars"]:
         raise ValueError(f"the brief has {len(brief)} characters and the limit is {config['brief_chars']}; send a shorter one")
-    context = context or rules.context_now(config, known_models(config))
+    context = context or capacity.context_now(config, known_models(config))
     notes, info = [], {}
     if split is not None:
         tasks, source = rules.load_plan(split, split=True), "sender"
@@ -147,52 +138,10 @@ def path_minutes(run: dict, task_id: str) -> float:
     return task["minutes"] + max((path_minutes(run, name) for name in later), default=0)
 
 
-def message(run: dict, task: dict, review: bool) -> str:
-    allowed = [f"{g['action']}: \"{g['quote']}\"" for g in task["gated"]]
-    head = f"Piece {task['id']}: {task['title']}\n{task['task']}\n"
-    if review:
-        body = (
-            f"Review this finished piece. Change nothing.\n{head}Check: {task['verify']}\n"
-            "Read the changed files and run the check yourself. Reply PASS or FAIL first, then findings with file and line."
-        )
-    else:
-        results = [f"{e['id']}: {e['detail']}" for e in task["after"]]
-        body = (
-            f"{WORKER_RULES}\n\n{head}Paths you may change: {', '.join(task['writes']) or 'none, this piece is read-only'}\n"
-            f"Approved outside actions: {'; '.join(allowed) or 'none'}\nProve it with: {task['verify']}\n"
-            + (f"Earlier pieces you build on: {'; '.join(results)}\n" if results else "")
-            + (f"Last attempt: {task['feedback']}\n" if task.get("feedback") else "")
-        )
-    return f"{body}\nWhole brief, for context and limits:\n<brief>\n{run['brief'].strip()}\n</brief>\n"
-
-
-def launch_call(run: dict, task: dict, seat: dict, config: dict, review: bool) -> dict:
-    """Return the exact call that starts this worker. The same request id makes a repeat harmless."""
-    settings, text = config["plans"][seat["plan"]], message(run, task, review)
-    name = f"{task['id']}{' review' if review else ''}"
-    request = f"{run['id']}:{task['id']}:{'review' if review else 'work'}:{task['attempt']}"
-    base = {"run": run["id"], "task": name, "plan": seat["plan"], "model": seat["model"], "effort": seat["effort"]}
-    if settings.get("command"):
-        kind = "review" if review else task["kind"]
-        slug = re.sub(r"\d+", "", run["id"].replace("-", ""))[:6] or "x"
-        words = f"plan-{slug}-t{task['id'][1:]}{'-review' if review else ''}-try{task['attempt']}"
-        command = [settings["command"], "--plan", seat["plan"], "--name", words, "--kind", kind,
-                   "--difficulty", task["difficulty"], "--dir", os.path.expanduser(run["directory"])]
-        return {**base, "command": shlex.join(command), "stdin": text}
-    return {**base, "tool": "delegate_task", "arguments": {
-        "title": f"{task['title']}{' review' if review else ''}"[:80],
-        "role": "review" if review else ROLES.get(task["kind"], "implementation"),
-        "task": text,
-        "target": {"providerInstanceId": settings["provider"], "model": seat["id"],
-                   "options": {settings["effort_option"]: seat["effort"]}},
-        "clientRequestId": request,
-    }}
-
-
-def launch_ready(run: dict, context: rules.Context) -> tuple[list, dict]:
+def launch_ready(run: dict, context: capacity.Context) -> tuple[list, dict]:
     """Start every ready piece that quota, slots, memory and file ownership allow. Explain each wait."""
     waits, calls = {}, []
-    slots, memory_reason = rules.room(context)
+    slots, memory_reason = capacity.room(context)
     live = Counter(context.live)
     queue = [(t, True) for t in run["tasks"] if t["status"] == "review"]
     queue += [(t, False) for t in run["tasks"] if t["status"] == "waiting"]
@@ -227,31 +176,31 @@ def launch_ready(run: dict, context: rules.Context) -> tuple[list, dict]:
     return calls, waits
 
 
-def seat_now(task: dict, review: bool, context: rules.Context, live: Counter) -> tuple[dict | None, str]:
+def seat_now(task: dict, review: bool, context: capacity.Context, live: Counter) -> tuple[dict | None, str]:
     """Return a seat with live quota and a free slot, preferring the planned one."""
     if task.get("routed_by") == "agent-route" and task["attempt"] == 1 and not review:
         return task["pick"], ""
     aim = {**task, "kind": "review", "needs": [], "difficulty": max(task["difficulty"], "medium", key=rules.TIERS.index)} if review else task
     full = {plan for plan, settings in context.config["plans"].items() if live[plan] >= settings["slots"]}
     tried = {tuple(seat) for seat in task.get("tried", [])}
-    author = rules.family((task.get("seat") or {}).get("vendor", ""))
+    author = seats.family((task.get("seat") or {}).get("vendor", ""))
 
     def barred(row):
-        return row["plan"] in full or (rules.family(row["vendor"]) == author if review else (row["plan"], row["model"]) in tried)
+        return row["plan"] in full or (seats.family(row["vendor"]) == author if review else (row["plan"], row["model"]) in tried)
 
     for seat in [task["reviewer"]] if review else [task["pick"], task["fallback"]]:
         row = model_table.find(context.models, seat["plan"], seat["model"]) if seat else None
-        if row and not barred(row) and not rules.problem(row, aim, context):
+        if row and not barred(row) and not seats.problem(row, aim, context):
             return seat, ""
-    row = rules.choose(aim, context, live, barred)
+    row = seats.choose(aim, context, live, barred)
     if row:
-        return rules.as_route(row, rules.effort_for(row, context.config["effort"][aim["difficulty"]], context.config)), ""
+        return seats.as_route(row, seats.effort_for(row, context.config["effort"][aim["difficulty"]], context.config)), ""
     resets = sorted(q["resets_at"] for q in context.quota.values() if q["blocked"] and q["resets_at"])
     full_note = f"no free slot on {', '.join(sorted(full))}" if full else "no plan has quota for it"
     return None, full_note + (f"; next reset {resets[0]}" if resets else "")
 
 
-def finish(run: dict, name: str, result: str, note: str, context: rules.Context, caller=planner.ask) -> None:
+def finish(run: dict, name: str, result: str, note: str, context: capacity.Context, caller=planner.ask) -> None:
     """Record a worker's or reviewer's result and move its piece on."""
     task_id, _, part = name.partition(" ")
     task = next((t for t in run["tasks"] if t["id"] == task_id), None)
@@ -307,7 +256,7 @@ def approve(run: dict, task_id: str, action: str, quote: str) -> None:
     task["status"] = "held" if task.get("hold") else "waiting"
 
 
-def replan(run: dict, task: dict, note: str, context: rules.Context, caller) -> None:
+def replan(run: dict, task: dict, note: str, context: capacity.Context, caller) -> None:
     """Split one piece again after its worker found it much larger than described. Allowed once."""
     if task.get("replanned"):
         task.update(status="held", hold="it was split once already; its owner must decide")
@@ -356,104 +305,3 @@ def waves(run: dict) -> list[list[str]]:
             result.append([])
         result[level(name)].append(name)
     return result
-
-
-def show(run: dict) -> str:
-    info = run["planner"]
-    by = f"{info['plan']} {info['model']} in {info['seconds']} s" if info else run["source"]
-    lines = [f"run {run['id']} planned by {by}"]
-    for number, names in enumerate(waves(run), 1):
-        lines.append(f"round {number}: {', '.join(names)}")
-    for task in run["tasks"]:
-        seat = task.get("seat") or task["pick"]
-        who = f"{seat['plan']} {seat['model']} {seat['effort']}" if seat else "no plan"
-        lines.append(f"{task['id']} [{task['status']}] {task['title']} -> {who}")
-        lines += [f"   waits for {e['id']}: {e['why']}, {e['detail']}" for e in task["after"]]
-        lines += [f"   held: {task['hold']}"] if task["status"] == "held" else []
-    return "\n".join(lines + [f"note: {note}" for note in run["notes"]])
-
-
-def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="agent-plan", description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    make = commands.add_parser("plan", help="plan a brief from a file or stdin; launches nothing")
-    make.add_argument("brief", nargs="?", default="-")
-    make.add_argument("--dir", default=os.getcwd())
-    make.add_argument("--kind", default="bounded-impl", help="used when no planner runs")
-    make.add_argument("--difficulty", choices=rules.TIERS, default="medium", help="used when no planner runs")
-    make.add_argument("--split", help="JSON file with the sender's own split; it is checked, not redone")
-    make.add_argument("--single", action="store_true", help="one job: skip the planner")
-    for name, text in (("next", "print launch calls for every ready piece and mark them running"), ("show", "print a run")):
-        commands.add_parser(name, help=text).add_argument("run")
-    done = commands.add_parser("done", help="record a result, then print the next launch calls")
-    done.add_argument("run")
-    done.add_argument("task", help="T1, or 'T1 review' for its reviewer")
-    done.add_argument("--result", required=True, choices=("pass", "fail", "refused", "quota", "bigger"))
-    done.add_argument("--note", default="")
-    allow = commands.add_parser("approve", help="clear a held outside action with the person's exact words")
-    allow.add_argument("run")
-    allow.add_argument("task")
-    allow.add_argument("--action", required=True, choices=sorted(rules.VERBS))
-    allow.add_argument("--quote", required=True)
-    models = commands.add_parser("models", help="print the live model table with our own results")
-    models.add_argument("--refresh", action="store_true")
-    models.add_argument("--json", action="store_true")
-    learn = commands.add_parser("learn", help="import finished T3 tasks and worker receipts into the outcome log")
-    learn.add_argument("--days", type=int, default=14)
-    args = parser.parse_args(argv)
-    os.umask(0o077)
-    try:
-        config = model_table.load_config()
-        if args.command == "learn":
-            print(f"added {outcomes.collect(config['plans'], args.days)} results to {outcomes.log_path()}")
-        elif args.command == "models":
-            print_models(model_table.table(config, args.refresh), args.json)
-        elif args.command == "plan":
-            text = sys.stdin.read() if args.brief == "-" else Path(args.brief).read_text(encoding="utf-8")
-            if not text.strip():
-                raise ValueError("the brief is empty")
-            split = json.loads(Path(args.split).read_text(encoding="utf-8")) if args.split else None
-            run = create(text, args.dir, args.kind, args.difficulty, split, args.single)
-            print(show(run))
-            return 0 if run["tasks"] else 3
-        elif args.command == "approve":
-            with open_run(args.run) as run:
-                approve(run, args.task, args.action, args.quote)
-                print(show(run))
-        elif args.command == "show":
-            with open_run(args.run) as run:
-                print(show(run))
-        else:
-            with open_run(args.run) as run:
-                if (config_dir() / "disabled").exists():
-                    raise ValueError("t3-orchestrator is paused; remove its disabled file first")
-                context = rules.context_now(config, known_models(config), others(args.run))
-                if args.command == "done":
-                    finish(run, args.task, args.result, args.note, context)
-                calls, waits = launch_ready(run, context)
-                print(json.dumps({"run": args.run, "launch": calls, "waiting": waits}, indent=1))
-    except (OSError, ValueError, KeyError, StopIteration) as error:
-        print(f"agent-plan: {error}", file=sys.stderr)
-        return 2
-    return 0
-
-
-def print_models(data: dict, as_json: bool) -> None:
-    if as_json:
-        print(json.dumps(data, indent=1))
-        return
-    history = outcomes.read()
-    print(f"{data['catalog_ids']} Devin catalog ids. Price: {data['price_source']}.")
-    for name, source in data["score_sources"].items():
-        print(f"{name}: {source['name']}, {source['url']}, read {data['scores_read_on']}")
-    print("plan model tier relative_cost efforts scores ours(good/bad/refused)")
-    for row in data["models"]:
-        if row["latest"]:
-            ours = outcomes.record(history, row["plan"], row["model"])
-            scores = " ".join(f"{name}={score['score']}@{score['effort']}" for name, score in row["scores"].items())
-            print(f"{row['plan']} {row['model']} {row['tier'] or 'unrated'} {row['relative_cost']} {','.join(row['efforts']) or '-'} "
-                  f"{scores or 'no cited score'} {ours['good']}/{ours['bad']}/{ours['refused']}{' demoted' if ours['demoted'] else ''}")
-
-
-if __name__ == "__main__":
-    sys.exit(main())
