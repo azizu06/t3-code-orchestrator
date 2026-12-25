@@ -34,31 +34,34 @@ The last command prints a model and effort for a review job, with no setup neede
 Paste this into your coding agent. It follows [AGENTS.md](AGENTS.md), which covers checks, configuration and rollback.
 
 ```text
-Set up t3-code-orchestrator for me.
-Clone https://github.com/azizu06/t3-code-orchestrator
-and follow its AGENTS.md.
-Run the offline checks and dry runs first.
-Ask me before you schedule anything,
-turn on live switching or edit my hooks.
+Set up t3-code-orchestrator.
+Clone this repo and follow
+its AGENTS.md:
+https://github.com/azizu06/t3-code-orchestrator
+Run offline checks and dry
+runs first. Ask me before
+you schedule anything, turn
+on live switching or edit
+my hooks.
 ```
 
-## Real output
+## Demo
 
 <img alt="Terminal recording: agent-route ranks eligible plans and shows the quota left on each, plan-failover previews moving two threads off a plan at 6 percent, and mate-status lists four roles" src="docs/assets/demo.gif" width="720">
 
-The recording runs the real commands, and [`scripts/demo/show.py`](scripts/demo/show.py) shortens and reformats their output. The quota readings, threads and T3 app behind them are invented stand-ins.
+`agent-route` orders plans by the spend priority `quota-axi` reports, so the fullest plan isn't always first. The recording runs the real commands, and [`scripts/demo/show.py`](scripts/demo/show.py) shortens and reformats their output. The quota readings, threads and T3 app behind them are invented stand-ins.
 
 ## Make it yours
 
 | Change | Where |
 | --- | --- |
-| Which models each difficulty tries, in order, and per-model quota floors | `dispatch-rules.json` |
-| Quota floors that the delegation hook enforces | `delegate-guard.json` |
+| Which models each difficulty may use, and per-model quota floors | `dispatch-rules.json` |
+| Quota floors for the optional delegation hook | `delegate-guard.json` |
 | Your roles, and which ones may be switched | `hierarchy.json` |
-| Quiet hours for Hub reports | `quiet-windows.json` |
+| Dated quiet windows for Hub reports, once `quiet_windows_file` is set | `quiet-windows.json` |
 | Which scheduler owns each recurring job | `routine-owners.json` |
 
-For example, `delegate-guard.json` keeps Claude above 20 percent and never delegates to Fable:
+For example, with the hook installed this `delegate-guard.json` rejects delegations to Fable, and to Claude below 20 percent:
 
 ```json
 {
@@ -76,25 +79,23 @@ Your agents run inside T3 Code, and the scripts run beside it on the same machin
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#ededea', 'primaryTextColor': '#141413', 'primaryBorderColor': '#77776f', 'lineColor': '#77776f', 'edgeLabelBackground': '#ededea', 'tertiaryTextColor': '#141413'}}}%%
-flowchart LR
-    quota[quota-axi] -->|plan levels| route[agent-route]
+flowchart TD
+    quota[quota-axi] --> route[agent-route]
     quota --> failover[plan-failover]
     failover -->|sets model| t3[T3 Code]
-    db[(T3 database)] -->|read only| status[mate-status]
-    message[mate-message] -->|records| ledger[(ledger)]
+    t3 --> db[(T3 database)]
+    db -->|read only| status[mate-status]
 ```
 
 The [handoff sequence](docs/commands.md#a-handoff) shows how a task goes out and comes back.
 
 ## Compared with plain T3 Code
 
-| | T3 Code 0.1.17 | With the orchestrator |
-| --- | --- | --- |
-| A plan runs out | You switch the model | Switches on its own once you [enable and schedule it](AGENTS.md#5-turn-on-live-switching) |
-| Choosing a plan for a job | You choose | `agent-route --pick` ranks them using live quota |
-| Delegation checks | No quota-floor hook | An optional [pre-tool hook](docs/operations.md#delegation-hook) rejects bad targets and spent plans |
-| Work sent between threads | Messages | `mate-message` logs each task, and a DONE needs evidence |
-| Scheduled jobs | T3 scheduled tasks | Also checks no job runs in two schedulers |
+| Plain T3 Code | With these scripts |
+| --- | --- |
+| You switch models when a plan runs out | Switching is automatic once [turned on](AGENTS.md#5-turn-on-live-switching) |
+| Threads pass work as messages | Each task is logged, and done needs evidence |
+| Nothing checks a plan before delegating | An optional [hook](docs/operations.md#delegation-hook) rejects spent plans |
 
 ## Requirements and compatibility
 
