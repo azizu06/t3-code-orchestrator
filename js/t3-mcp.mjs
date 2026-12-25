@@ -589,16 +589,34 @@ async function verbProjectEnsure(flags) {
 
 async function verbThreads(flags) {
   const { session } = await verifiedSession(flags);
-  const args = { allProjects: true, limit: Number(flags.limit || 50) };
+  const explicitLimit = flags.limit !== undefined ? Number(flags.limit) : null;
+  const maxTotal = explicitLimit && Number.isFinite(explicitLimit) && explicitLimit > 0 ? explicitLimit : 500;
+  const pageSize = Math.min(50, maxTotal);
+  const baseArgs = { allProjects: true, limit: pageSize };
   if (typeof flags.project === 'string') {
-    delete args.allProjects;
-    args.projectId = flags.project;
+    delete baseArgs.allProjects;
+    baseArgs.projectId = flags.project;
   }
   if (typeof flags['client-request-id'] === 'string') {
-    args.clientRequestId = flags['client-request-id'];
+    baseArgs.clientRequestId = flags['client-request-id'];
   }
-  const listed = await session.call('t3_thread_list', args);
-  return { ok: true, threads: listed?.threads ?? [], nextCursor: listed?.nextCursor ?? null };
+  const all = [];
+  const seenCursors = new Set();
+  let cursor = null;
+  let nextCursor = null;
+  for (let page = 0; page < 20; page += 1) {
+    const args = cursor ? { ...baseArgs, cursor } : { ...baseArgs };
+    const listed = await session.call('t3_thread_list', args);
+    const batch = Array.isArray(listed?.threads) ? listed.threads : [];
+    all.push(...batch);
+    nextCursor = listed?.nextCursor ?? null;
+    if (!nextCursor || all.length >= maxTotal || seenCursors.has(nextCursor) || batch.length === 0) {
+      break;
+    }
+    seenCursors.add(nextCursor);
+    cursor = nextCursor;
+  }
+  return { ok: true, threads: all.slice(0, maxTotal), nextCursor };
 }
 
 function validateLaunchPayload(payload, flags) {

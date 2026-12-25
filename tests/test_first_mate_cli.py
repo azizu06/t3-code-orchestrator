@@ -423,11 +423,135 @@ class FirstMateCliTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("create_threads=false", err)
 
-        # Doctor catches corrupt first-mate.json
+        # Doctor catches corrupt first-mate.json and non-boolean opt_ins ("false" string must NOT activate)
+        (self.tmp / "cfg" / "first-mate.json").write_text(
+            json.dumps({"version": 1, "opt_ins": {"create_threads": "false"}}),
+            encoding="utf-8",
+        )
+        code, out, err = run_cli(["doctor", "--offline", "--json"], client=t3)
+        self.assertEqual(code, 1)
+        self.assertFalse(json.loads(out)["ok"])
+        code, out, err = run_cli(["recover", "cm-branch", "--apply"], client=t3)
+        self.assertEqual(code, 1)
+        self.assertIn("must be a boolean", err)
+
         (self.tmp / "cfg" / "first-mate.json").write_text("{corrupt", encoding="utf-8")
         code, out, err = run_cli(["doctor", "--offline", "--json"], client=t3)
         self.assertEqual(code, 1)
         self.assertFalse(json.loads(out)["ok"])
+
+    def test_markdown_hierarchy_protection_done_evidence_blocked_and_hook_ast(self):
+        t3 = FakeT3Client()
+        # 1. Valid Markdown hierarchy selected via T3_ORCHESTRATOR_HIERARCHY is never overwritten with JSON
+        md_path = self.tmp / "cfg" / "hierarchy.md"
+        md_path.parent.mkdir(parents=True, exist_ok=True)
+        md_text = (
+            "- Group: `{\"id\": \"00000000-0000-4000-8000-000000000010\", \"name\": \"hub\"}`\n\n"
+            "| Role | Name | Thread ID |\n"
+            "| --- | --- | --- |\n"
+            "| First Mate | `hub` | `mcp:00000000-0000-4000-8000-000000000001` |\n"
+            "| Second Mate | `backend` | `mcp:launch:" + "a" * 64 + "` |\n"
+        )
+        md_path.write_text(md_text, encoding="utf-8")
+        os.environ["T3_ORCHESTRATOR_HIERARCHY"] = str(md_path)
+        code, out, err = run_cli(
+            ["init", "--apply", "--create-threads", "--project", str(self.workspace), "--json"],
+            client=t3,
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("non-JSON hierarchy", err)
+        self.assertEqual(md_path.read_text(encoding="utf-8"), md_text)
+        os.environ["T3_ORCHESTRATOR_HIERARCHY"] = str(self.tmp / "cfg" / "hierarchy.json")
+
+        # 2. task done --evidence and task blocked work cleanly
+        code, out, err = run_cli(
+            [
+                "task",
+                "create",
+                "t-ev",
+                "--owner",
+                "crew-ev",
+                "--parent",
+                "backend",
+                "--level",
+                "crew-mate",
+                "--goal",
+                "Verify evidence flag",
+                "--done-cmd",
+                "true",
+                "--scope",
+                "src/",
+            ]
+        )
+        self.assertEqual(code, 0, err)
+        code, out, err = run_cli(
+            ["task", "done", "t-ev", "--body", "Completed work", "--evidence", "pytest 10 passed"]
+        )
+        self.assertEqual(code, 0, err)
+        done_task = json.loads(out)
+        self.assertEqual(done_task["state"], "reported")
+        self.assertIn("Evidence: pytest 10 passed", done_task["evidence"]["lines"])
+
+        code, out, err = run_cli(
+            [
+                "task",
+                "create",
+                "t-blk",
+                "--owner",
+                "crew-blk",
+                "--parent",
+                "backend",
+                "--level",
+                "crew-mate",
+                "--goal",
+                "Verify blocked verb",
+                "--done-cmd",
+                "true",
+                "--scope",
+                "src/",
+            ]
+        )
+        self.assertEqual(code, 0, err)
+        code, out, err = run_cli(["task", "blocked", "t-blk", "--body", "Upstream API down"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["state"], "blocked")
+
+        # 3. Hook registration parser ignores unrelated mentions and disabled hooks
+        fake_settings = self.tmp / "settings.json"
+        fake_settings.write_text(json.dumps({"notes": "t3-delegate-guard mentioned in text"}), encoding="utf-8")
+        self.assertFalse(first_mate._file_registers_delegate_guard(fake_settings))
+        fake_settings.write_text(
+            json.dumps(
+                {
+                    "disableAllHooks": True,
+                    "hooks": {
+                        "PreToolUse": [
+                            {"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/t3-delegate-guard"}]}
+                        ]
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.assertFalse(first_mate._file_registers_delegate_guard(fake_settings))
+        fake_settings.write_text(
+            json.dumps(
+                {
+                    "hooks": {
+                        "PreToolUse": [
+                            {"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/t3-delegate-guard"}]}
+                        ]
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.assertTrue(first_mate._file_registers_delegate_guard(fake_settings))
+
+        # 4. first-mate incidents CLI shows cleared incidents
+        code, out, err = run_cli(["incidents", "--json"])
+        self.assertEqual(code, 0, err)
+        self.assertIsInstance(json.loads(out), list)
 
 
 if __name__ == "__main__":

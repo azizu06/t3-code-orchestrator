@@ -1026,3 +1026,19 @@ class TaskLedger:
                 "SELECT * FROM incidents WHERE cleared_at IS NULL ORDER BY first_seen ASC"
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def list_incidents(
+        self, *, include_cleared: bool = True, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        with closing(self._connect()) as conn:
+            if include_cleared:
+                rows = conn.execute(
+                    "SELECT * FROM incidents ORDER BY last_seen DESC LIMIT ?",
+                    (int(limit),),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM incidents WHERE cleared_at IS NULL ORDER BY first_seen ASC LIMIT ?",
+                    (int(limit),),
+                ).fetchall()
+            return [dict(r) for r in rows]

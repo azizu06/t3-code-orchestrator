@@ -497,7 +497,8 @@ class FirstMateE2ETests(unittest.TestCase):
             self.assertEqual(l2["action"], "reconciled_pending")
             self.assertEqual(len(t3.launch_log), launches_before + 1)  # Zero duplicate launch!
 
-            # 9. Healthy but un-ACKed worker alerts overdue-ack once and does not re-alert every cycle
+            # 9. Idle/settled un-ACKed worker alerts overdue-ack once and does not re-alert every cycle,
+            #    while an actively running owner is not alerted as late.
             ledger.create_task(
                 task_id="t11-noack",
                 owner_role="crew-noack",
@@ -515,11 +516,65 @@ class FirstMateE2ETests(unittest.TestCase):
                 ),
                 now=100.0,
             )
+            # While the owner/worker run is actively running, no false overdue-ack alert fires
             t3.simulate_run_result(noack_launch["threadId"], "running", started_at=100.0)
-            oa1 = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True, ack_timeout_secs=60), now=200.0)
+            oa_active = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True, ack_timeout_secs=60), now=200.0)
+            self.assertNotIn("overdue-ack:t11-noack", oa_active["alerts"])
+            # Once idle/completed without ACKing, overdue-ack fires once and stays silent on next cycle
+            t3.simulate_run_result(noack_launch["threadId"], "completed")
+            oa1 = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True, ack_timeout_secs=60), now=210.0)
             self.assertIn("overdue-ack:t11-noack", oa1["alerts"])
             oa2 = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True, ack_timeout_secs=60), now=260.0)
             self.assertNotIn("overdue-ack:t11-noack", oa2["alerts"])
+
+    def test_12_alert_text_cause_preserved_active_owner_and_grouping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger, t3, proj_id, roles = self.setup_fleet(tmp)
+
+            # Two assigned tasks on the same owner (backend): while backend's thread is running, zero alerts fire
+            for tid in ("t12-a", "t12-b"):
+                ledger.create_task(
+                    task_id=tid,
+                    owner_role="backend",
+                    parent_role="hub",
+                    level="second-mate",
+                    contract=contract(),
+                    now=100.0,
+                )
+                ledger.bind_thread(tid, thread_id=roles["backend"], now=100.0)
+                ledger.record_envelope(
+                    build_envelope(
+                        sender="hub", target="backend", sender_level=0, target_level=1,
+                        kind="TASK", task_id=tid, body="work",
+                    ),
+                    now=100.0,
+                )
+            t3.simulate_run_result(roles["backend"], "running", started_at=100.0)
+            w_running = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True, ack_timeout_secs=60), now=800.0)
+            self.assertEqual(w_running["alerts"], [])
+
+            # Once backend settles without ACKing either task, BOTH consolidate into ONE hub wake
+            # whose message names event, task, owner, and age for each task.
+            t3.simulate_run_result(roles["backend"], "completed")
+            hub_msgs_before = len(t3.threads[roles["hub"]].messages)
+            w_idle = watch_cycle(ledger, t3, roles, opts=WatchOptions(report_only=True, ack_timeout_secs=60), now=820.0)
+            self.assertEqual(len(w_idle["alerts"]), 2)
+            self.assertEqual(len(t3.threads[roles["hub"]].messages), hub_msgs_before + 1)
+            msg = t3.threads[roles["hub"]].messages[-1]["text"]
+            self.assertIn("event=overdue_ack", msg)
+            self.assertIn("task=t12-a", msg)
+            self.assertIn("task=t12-b", msg)
+            self.assertIn("owner=backend", msg)
+            self.assertIn("age=12m", msg)
+
+            # Clearing an incident preserves its cause in list_incidents(include_cleared=True)
+            ledger.clear_incident("overdue-ack:t12-a", now=900.0)
+            history = ledger.list_incidents(include_cleared=True)
+            cleared = [i for i in history if i["incident_key"] == "overdue-ack:t12-a"]
+            self.assertEqual(len(cleared), 1)
+            self.assertIsNotNone(cleared[0]["cleared_at"])
+            self.assertIn("event=overdue_ack", cleared[0]["detail"])
+            self.assertIn("owner=backend", cleared[0]["detail"])
 
 
 if __name__ == "__main__":

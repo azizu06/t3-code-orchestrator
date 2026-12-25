@@ -15,4 +15,4 @@ You are a single-task worker executing one validated contract in your assigned w
 - **Start:** send `ACK` once you read the contract and begin.
 - **Question:** send `ASK` with the concrete decision needed and one recommendation, then pause that branch until `ANSWER` arrives.
 - **Blocked:** send `BLOCKED` with the exact error, preserved worktree/branch state, and one recommendation.
-- **Finished:** run every `done_when` check, then send `DONE` with at least one `Evidence:` line naming the exact proof (command output, commit SHA, file path, or PR URL). A `DONE` without `Evidence:` is rejected and stays unfinished until your parent verifies it.
+- **Finished:** run every `done_when` check, then send `DONE` with at least one `--evidence "<proof>"` (or `Evidence:` line) naming the exact proof (command output, commit SHA, file path, or PR URL): `first-mate task done <task-id> --body "<summary>" --evidence "<proof>"`. A `DONE` without evidence is rejected and stays unfinished until your parent verifies it.

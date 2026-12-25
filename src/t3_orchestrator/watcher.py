@@ -37,19 +37,45 @@ class WatchOptions:
     deliver_wakes: bool = True
 
 
+def _format_age(seconds: float) -> str:
+    secs = max(0, int(seconds))
+    if secs < 60:
+        return f"{secs}s"
+    mins, rem = divmod(secs, 60)
+    if mins < 60:
+        return f"{mins}m" if rem == 0 else f"{mins}m{rem}s"
+    hours, rem_m = divmod(mins, 60)
+    return f"{hours}h{rem_m}m" if rem_m else f"{hours}h"
+
+
 def _format_wake_message(wake: dict[str, Any]) -> str:
     payload = wake["payload"]
     marker = f"Wake-ID: {wake['wake_id']}"
     if isinstance(payload.get("message"), str) and payload["message"].strip():
         body = payload["message"].strip()
         return body if marker in body else f"{body}\n{marker}"
-    kind = wake["kind"]
+    items = payload.get("items")
+    if isinstance(items, list) and items:
+        owner = payload.get("owner") or "unknown"
+        lines = [f"[watcher] {len(items)} alert(s) for owner={owner}:"]
+        for item in items:
+            ev = item.get("event") or wake["kind"]
+            tid = item.get("task_id") or "fleet"
+            age = item.get("age") or "0s"
+            det = sanitize_alert_text(str(item.get("detail") or ev))
+            lines.append(f"  - event={ev} task={tid} owner={owner} age={age}: {det}")
+        lines.append(marker)
+        lines.append(f"Ack after handling: first-mate wake ack {wake['wake_id']}")
+        return "\n".join(lines)
+    event = str(payload.get("event") or wake["kind"])
     task_id = wake.get("task_id") or "fleet"
+    owner = str(payload.get("owner") or payload.get("worker") or "unknown")
+    age = str(payload.get("age") or _format_age(float(payload.get("age_secs") or 0)))
     detail = sanitize_alert_text(
-        str(payload.get("detail") or payload.get("reason") or payload.get("question") or kind)
+        str(payload.get("detail") or payload.get("reason") or payload.get("question") or event)
     )
     return (
-        f"[watcher] {kind} [id={task_id}]: {detail}\n"
+        f"[watcher] event={event} task={task_id} owner={owner} age={age}: {detail}\n"
         f"{marker}\n"
         f"Ack after handling: first-mate wake ack {wake['wake_id']}"
     )
@@ -337,6 +363,27 @@ def _clear_task_incidents(
         ledger.clear_incident(inc["incident_key"], now=now)
 
 
+def _thread_is_active(
+    client: T3Client,
+    thread_id: str | None,
+    cache: dict[str, bool],
+) -> bool:
+    if not thread_id:
+        return False
+    if thread_id in cache:
+        return cache[thread_id]
+    try:
+        snap = client.read_thread(thread_id, limit=2, run_limit=2)
+        thread = snap.get("thread") or {}
+        active = bool(thread.get("activeRunId")) or thread.get("status") == "running"
+    except T3UnreachableError:
+        active = False
+    except Exception:
+        active = False
+    cache[thread_id] = active
+    return active
+
+
 def watch_cycle(
     ledger: TaskLedger,
     client: T3Client,
@@ -371,6 +418,8 @@ def watch_cycle(
 
     actions: list[dict[str, Any]] = []
     alerts: list[str] = []
+    active_cache: dict[str, bool] = {}
+    grouped_alerts: dict[tuple[str, str], list[dict[str, Any]]] = {}
     rec_opts = RecoveryOptions(
         auto_continue=(not opts.report_only and opts.auto_continue),
         auto_plan_switch=(not opts.report_only and opts.auto_plan_switch),
@@ -381,48 +430,77 @@ def watch_cycle(
     for task in ledger.list_tasks(include_terminal=False):
         tid = task["task_id"]
         state = task["state"]
+        owner = task["owner_role"]
+        age_secs = max(0.0, stamp - float(task["last_event_at"]))
+        age_str = _format_age(age_secs)
 
-        if state == "assigned" and stamp - float(task["last_event_at"]) >= opts.ack_timeout_secs:
-            inc_key = f"overdue-ack:{tid}"
-            _, should_notify = ledger.record_incident(
-                inc_key,
-                kind="overdue_ack",
-                detail=f"task {tid} assigned for {int(stamp - task['last_event_at'])}s without ACK",
-                task_id=tid,
-                now=stamp,
-            )
-            if should_notify:
-                ledger.enqueue_wake(
-                    target_role=task["parent_role"],
-                    incident_key=inc_key,
+        if state == "assigned" and age_secs >= opts.ack_timeout_secs:
+            owner_active = _thread_is_active(
+                client, role_threads.get(owner), active_cache
+            ) or _thread_is_active(client, task.get("thread_id"), active_cache)
+            if not owner_active:
+                inc_key = f"overdue-ack:{tid}"
+                detail_msg = (
+                    f"event=overdue_ack task={tid} owner={owner} age={age_str}: "
+                    f"assigned for {age_str} without ACK"
+                )
+                _, should_notify = ledger.record_incident(
+                    inc_key,
                     kind="overdue_ack",
-                    payload={"task_id": tid, "detail": f"No ACK from {task['owner_role']}"},
+                    detail=detail_msg,
                     task_id=tid,
                     now=stamp,
                 )
-                ledger.mark_incident_notified(inc_key, now=stamp)
-                alerts.append(inc_key)
+                if should_notify:
+                    grouped_alerts.setdefault((task["parent_role"], owner), []).append(
+                        {
+                            "incident_key": inc_key,
+                            "event": "overdue_ack",
+                            "kind": "overdue_ack",
+                            "task_id": tid,
+                            "owner": owner,
+                            "age": age_str,
+                            "age_secs": int(age_secs),
+                            "detail": f"assigned for {age_str} without ACK",
+                        }
+                    )
+                    ledger.mark_incident_notified(inc_key, now=stamp)
+                    alerts.append(inc_key)
+                continue
 
-        if state == "reported" and stamp - float(task["last_event_at"]) >= opts.review_reminder_secs:
-            inc_key = f"verify-reported:{tid}"
-            _, should_notify = ledger.record_incident(
-                inc_key,
-                kind="unverified_report",
-                detail=f"task {tid} reported DONE; parent must verify before delivery",
-                task_id=tid,
-                now=stamp,
+        if state == "reported" and age_secs >= opts.review_reminder_secs:
+            parent_active = _thread_is_active(
+                client, role_threads.get(task["parent_role"]), active_cache
             )
-            if should_notify:
-                ledger.enqueue_wake(
-                    target_role=task["parent_role"],
-                    incident_key=inc_key,
-                    kind="verify_report",
-                    payload={"task_id": tid, "detail": "Verify reported evidence before reporting finished"},
+            if not parent_active:
+                inc_key = f"verify-reported:{tid}"
+                detail_msg = (
+                    f"event=unverified_report task={tid} owner={owner} age={age_str}: "
+                    "reported DONE and waiting for parent verification"
+                )
+                _, should_notify = ledger.record_incident(
+                    inc_key,
+                    kind="unverified_report",
+                    detail=detail_msg,
                     task_id=tid,
                     now=stamp,
                 )
-                ledger.mark_incident_notified(inc_key, now=stamp)
-                alerts.append(inc_key)
+                if should_notify:
+                    grouped_alerts.setdefault((task["parent_role"], owner), []).append(
+                        {
+                            "incident_key": inc_key,
+                            "event": "unverified_report",
+                            "kind": "verify_report",
+                            "task_id": tid,
+                            "owner": owner,
+                            "age": age_str,
+                            "age_secs": int(age_secs),
+                            "detail": "reported DONE and waiting for parent verification",
+                        }
+                    )
+                    ledger.mark_incident_notified(inc_key, now=stamp)
+                    alerts.append(inc_key)
+                continue
             continue
 
         thread_id = task.get("thread_id")
@@ -454,10 +532,14 @@ def watch_cycle(
             q0 = questions[0] if questions else {}
             req_id = q0.get("requestId")
             inc_key = f"question:{tid}:{req_id or 'q'}"
+            safe_q_detail = (
+                f"event=worker_question task={tid} owner={owner} age={age_str}: "
+                f"{sanitize_alert_text(detail)}"
+            )
             _, should_notify = ledger.record_incident(
                 inc_key,
                 kind="worker_question",
-                detail=sanitize_alert_text(detail),
+                detail=safe_q_detail,
                 task_id=tid,
                 now=stamp,
             )
@@ -482,10 +564,11 @@ def watch_cycle(
                 pending.get("approvalCount", 1)
             )
             inc_key = f"approval:{tid}:{appr_sig}"
+            safe_appr = sanitize_alert_text(detail)
             _, should_notify = ledger.record_incident(
                 inc_key,
                 kind="human_approval",
-                detail=sanitize_alert_text(detail),
+                detail=f"event=human_approval task={tid} owner={owner} age={age_str}: {safe_appr}",
                 task_id=tid,
                 now=stamp,
             )
@@ -495,8 +578,12 @@ def watch_cycle(
                     incident_key=inc_key,
                     kind="human_approval",
                     payload={
+                        "event": "human_approval",
                         "task_id": tid,
-                        "detail": f"Task {tid} awaits human permission approval in T3 Code ({sanitize_alert_text(detail)})",
+                        "owner": owner,
+                        "age": age_str,
+                        "age_secs": int(age_secs),
+                        "detail": f"awaits human permission approval in T3 Code ({safe_appr})",
                     },
                     task_id=tid,
                     now=stamp,
@@ -524,20 +611,53 @@ def watch_cycle(
             inc_key = f"worker:{tid}:{err_class}:{run_id}"
             safe_detail = sanitize_alert_text(detail)
             _, should_notify = ledger.record_incident(
-                inc_key, kind=err_class, detail=safe_detail, task_id=tid, now=stamp
+                inc_key,
+                kind=err_class,
+                detail=f"event=worker_{err_class} task={tid} owner={owner} age={age_str}: {safe_detail}",
+                task_id=tid,
+                now=stamp,
             )
             if should_notify:
-                ledger.enqueue_wake(
-                    target_role=task["parent_role"],
-                    incident_key=inc_key,
-                    kind=f"worker_{err_class}",
-                    payload={"task_id": tid, "error_class": err_class, "detail": safe_detail},
-                    task_id=tid,
-                    now=stamp,
+                grouped_alerts.setdefault((task["parent_role"], owner), []).append(
+                    {
+                        "incident_key": inc_key,
+                        "event": f"worker_{err_class}",
+                        "kind": f"worker_{err_class}",
+                        "task_id": tid,
+                        "owner": owner,
+                        "age": age_str,
+                        "age_secs": int(age_secs),
+                        "error_class": err_class,
+                        "detail": safe_detail,
+                    }
                 )
                 ledger.mark_incident_notified(inc_key, now=stamp)
                 alerts.append(inc_key)
             actions.append({"task_id": tid, "action": "reported_only", "error_class": err_class})
+
+    for (target_role, owner_role), items in grouped_alerts.items():
+        if len(items) == 1:
+            it = items[0]
+            ledger.enqueue_wake(
+                target_role=target_role,
+                incident_key=it["incident_key"],
+                kind=it["kind"],
+                payload=it,
+                task_id=it["task_id"],
+                now=stamp,
+            )
+        else:
+            group_key = f"owner-group:{target_role}:{owner_role}:" + ",".join(
+                sorted(i["incident_key"] for i in items)
+            )
+            ledger.enqueue_wake(
+                target_role=target_role,
+                incident_key=group_key,
+                kind="owner_alerts",
+                payload={"owner": owner_role, "items": items},
+                task_id=items[0]["task_id"],
+                now=stamp,
+            )
 
     wake_res = (
         deliver_pending_wakes(ledger, client, role_threads, now=stamp)

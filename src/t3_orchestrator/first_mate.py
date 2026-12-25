@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -98,10 +99,33 @@ def load_first_mate_config(*, strict: bool = True) -> dict[str, Any]:
             raise ValueError(f"invalid first-mate config at {path}: expected JSON object")
         return _default_first_mate_config()
     opt_ins = raw.get("opt_ins")
-    if opt_ins is not None and not isinstance(opt_ins, dict):
-        if strict:
-            raise ValueError(f"invalid first-mate config at {path}: opt_ins must be a JSON object")
-        return _default_first_mate_config()
+    if opt_ins is not None:
+        if not isinstance(opt_ins, dict):
+            if strict:
+                raise ValueError(f"invalid first-mate config at {path}: opt_ins must be a JSON object")
+            return _default_first_mate_config()
+        for k, v in opt_ins.items():
+            if not isinstance(v, bool):
+                if strict:
+                    raise ValueError(
+                        f"invalid first-mate config at {path}: opt_ins.{k} must be a boolean, got {type(v).__name__}"
+                    )
+                return _default_first_mate_config()
+    watcher = raw.get("watcher")
+    if watcher is not None:
+        if not isinstance(watcher, dict):
+            if strict:
+                raise ValueError(f"invalid first-mate config at {path}: watcher must be a JSON object")
+            return _default_first_mate_config()
+        for num_key in ("ack_timeout_secs", "stuck_after_secs", "review_reminder_secs"):
+            if num_key in watcher:
+                val = watcher[num_key]
+                if isinstance(val, bool) or not isinstance(val, (int, float)) or val < 0:
+                    if strict:
+                        raise ValueError(
+                            f"invalid first-mate config at {path}: watcher.{num_key} must be a non-negative number"
+                        )
+                    return _default_first_mate_config()
     rm = raw.get("runtime_mode")
     if rm is not None and rm not in RUNTIME_MODES:
         if strict:
@@ -203,6 +227,61 @@ def _resolve_role_file(level: str) -> Path:
     return installed if installed.is_file() else (ROLES_SOURCE_DIR / fname)
 
 
+def _is_thread_live(client: T3Client, thread_id: str) -> bool:
+    """Verify a thread ID directly via read_thread (O(1), unaffected by list pagination)."""
+    try:
+        snap = client.read_thread(thread_id, limit=1, run_limit=1)
+    except T3Error:
+        return False
+    thread = snap.get("thread") or {}
+    return bool(thread.get("threadId") == thread_id and not thread.get("archived"))
+
+
+def _command_runs_delegate_guard(command: str) -> bool:
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return False
+    if not tokens:
+        return False
+    for tok in tokens:
+        if tok == "t3-delegate-guard" or Path(tok).name == "t3-delegate-guard":
+            return True
+    return False
+
+
+def _file_registers_delegate_guard(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict) or data.get("disableAllHooks") is True:
+        return False
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict):
+        return False
+    pre = hooks.get("PreToolUse")
+    if not isinstance(pre, list):
+        return False
+    for entry in pre:
+        if not isinstance(entry, dict) or entry.get("disabled") is True:
+            continue
+        sub_hooks = entry.get("hooks")
+        if not isinstance(sub_hooks, list):
+            continue
+        for h in sub_hooks:
+            if not isinstance(h, dict) or h.get("disabled") is True:
+                continue
+            if h.get("type") != "command":
+                continue
+            cmd = h.get("command")
+            if isinstance(cmd, str) and _command_runs_delegate_guard(cmd):
+                return True
+    return False
+
+
 def _hook_registration_status() -> tuple[bool, str, str]:
     guard = shutil.which("t3-delegate-guard") or str(Path.home() / ".local/bin/t3-delegate-guard")
     guard_ok = Path(guard).is_file() and os.access(guard, os.X_OK)
@@ -216,16 +295,7 @@ def _hook_registration_status() -> tuple[bool, str, str]:
         Path.home() / ".claude/settings.json",
         Path.home() / ".codex/hooks.json",
     ]
-    registered_in: list[str] = []
-    for path in candidates:
-        if not path.is_file():
-            continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        if "t3-delegate-guard" in text:
-            registered_in.append(str(path))
+    registered_in = [str(p) for p in candidates if _file_registers_delegate_guard(p)]
     if registered_in:
         return True, f"t3-delegate-guard registered in {', '.join(registered_in)}", ""
     return (
@@ -236,7 +306,7 @@ def _hook_registration_status() -> tuple[bool, str, str]:
 
 
 def _clear_hierarchy_failover_roles(h_path: Path) -> bool:
-    if not h_path.is_file():
+    if not h_path.is_file() or h_path.suffix.lower() != ".json":
         return False
     try:
         raw = json.loads(h_path.read_text(encoding="utf-8"))
@@ -409,6 +479,12 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
 
     # Optionally create or adopt T3 threads
     role_ids = dict(existing_ids)
+    will_write_hierarchy = bool(opt_ins.get("create_threads") or (h_path.is_file() and role_ids))
+    if will_write_hierarchy and h_path.suffix.lower() != ".json":
+        raise ValueError(
+            f"refusing to write JSON to non-JSON hierarchy file {h_path}; "
+            "set T3_ORCHESTRATOR_HIERARCHY to a .json path"
+        )
     if opt_ins.get("create_threads"):
         t3 = client or McpT3Client()
         if args.login and isinstance(t3, McpT3Client):
@@ -416,11 +492,6 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
         proj = t3.ensure_project(project_root, title=Path(project_root).name)
         project_id = proj["projectId"]
         selection = _pick_default_selection(t3, args.model)
-        all_live_ids = {
-            t["threadId"]
-            for t in t3.list_threads()
-            if not t.get("archived") and t.get("threadId")
-        }
         existing_threads = {
             t["title"]: t["threadId"]
             for t in t3.list_threads(project_id=project_id)
@@ -429,7 +500,7 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
         desired_roles = ["hub", *second_mates]
         for role in desired_roles:
             stored_tid = role_ids.get(role)
-            if stored_tid and stored_tid in all_live_ids:
+            if stored_tid and _is_thread_live(t3, stored_tid):
                 tid = stored_tid
                 action = "adopted"
             elif existing_threads.get(role):
@@ -639,8 +710,7 @@ def cmd_doctor(args: argparse.Namespace, client: T3Client | None = None) -> int:
                 f"Connected to T3 {st.get('serverVersion')} ({st.get('toolCount', '?')} tools, env {st.get('environmentId')})",
             )
             if ids:
-                live_threads = {t["threadId"]: t for t in t3.list_threads()}
-                missing_t = [r for r, tid in ids.items() if tid not in live_threads]
+                missing_t = [r for r, tid in ids.items() if not _is_thread_live(t3, tid)]
                 add(
                     "thread_bindings",
                     "ok" if not missing_t else "fail",
@@ -911,7 +981,7 @@ def _format_task_message(task: dict[str, Any], contract: Any, *, attempt_request
             f'  UPDATE:  first-mate task update {task_id} --body "<progress>"',
             f'  ASK:     first-mate task ask {task_id} --body "<question and recommendation>"',
             f'  BLOCKED: first-mate task blocked {task_id} --body "<error and recommendation>"',
-            f'  DONE:    first-mate task done {task_id} --body "<summary>\\nEvidence: <proof>"',
+            f'  DONE:    first-mate task done {task_id} --body "<summary>" --evidence "<proof>"',
         ]
     )
     return "\n".join(lines)
@@ -977,10 +1047,7 @@ def cmd_task(args: argparse.Namespace, client: T3Client | None = None) -> int:
                     f"Second Mate role {task['owner_role']!r} is not bound in {hierarchy_path()}; "
                     "run `first-mate init --apply --create-threads`"
                 )
-            live_threads = {
-                t["threadId"]: t for t in t3.list_threads() if not t.get("archived") and t.get("threadId")
-            }
-            if bound_tid not in live_threads:
+            if not _is_thread_live(t3, bound_tid):
                 raise ValueError(
                     f"bound thread {bound_tid!r} for role {task['owner_role']!r} is not live in T3; "
                     "run `first-mate init --apply --create-threads`"
@@ -1098,6 +1165,11 @@ def cmd_task(args: argparse.Namespace, client: T3Client | None = None) -> int:
             )
             print(json.dumps(res, indent=2))
             return 0
+        body_text = args.body
+        if sub == "done" and getattr(args, "evidence", None):
+            ev_lines = [f"Evidence: {e.strip()}" for e in args.evidence if str(e).strip()]
+            if ev_lines:
+                body_text = f"{body_text.rstrip()}\n" + "\n".join(ev_lines)
         env = build_envelope(
             sender=args.sender or task["owner_role"],
             target=args.target or task["parent_role"],
@@ -1105,7 +1177,7 @@ def cmd_task(args: argparse.Namespace, client: T3Client | None = None) -> int:
             target_level=max(0, int(task["depth"]) - 1),
             kind=kind,
             task_id=args.task_id,
-            body=args.body,
+            body=body_text,
             revision=args.revision,
             strict_adjacent=(int(task["depth"]) - max(0, int(task["depth"]) - 1) == 1),
         )
@@ -1249,6 +1321,21 @@ def cmd_wake(args: argparse.Namespace) -> int:
         print(json.dumps(ledger.ack_wake(args.wake_id), indent=2))
         return 0
     raise ValueError(f"unknown wake subcommand {args.wake_cmd!r}")
+
+
+def cmd_incidents(args: argparse.Namespace) -> int:
+    ledger = TaskLedger(default_ledger_root())
+    rows = ledger.list_incidents(include_cleared=not args.open_only, limit=args.limit)
+    if args.json:
+        print(json.dumps(rows, indent=2))
+        return 0
+    if not rows:
+        print("No incidents recorded.")
+        return 0
+    for inc in rows:
+        status = "CLEARED" if inc.get("cleared_at") is not None else "OPEN"
+        print(f"[{status}] {inc['incident_key']}: {inc['detail']}")
+    return 0
 
 
 def cmd_demo(args: argparse.Namespace) -> int:
@@ -1444,6 +1531,12 @@ def build_parser() -> argparse.ArgumentParser:
         if verb == "ask":
             tv.add_argument("--request-id")
             tv.add_argument("--escalate-to-hub", action="store_true")
+        if verb == "done":
+            tv.add_argument(
+                "--evidence",
+                action="append",
+                help="Appends an 'Evidence: <proof>' line to the DONE body.",
+            )
 
     ta = tsub.add_parser("answer")
     ta.add_argument("task_id")
@@ -1495,6 +1588,11 @@ def build_parser() -> argparse.ArgumentParser:
     wa = wsub.add_parser("ack")
     wa.add_argument("wake_id")
 
+    p_inc = sub.add_parser("incidents", help="Inspect open and cleared watcher incidents.")
+    p_inc.add_argument("--open-only", action="store_true")
+    p_inc.add_argument("--limit", type=int, default=50)
+    p_inc.add_argument("--json", action="store_true")
+
     p_demo = sub.add_parser("demo", help="Run an offline demo against FakeT3Client (zero tokens).")
     p_demo.add_argument("--json", action="store_true")
 
@@ -1522,6 +1620,8 @@ def main(argv: list[str] | None = None, *, client: T3Client | None = None) -> in
             return cmd_recover(args, client=client)
         if args.cmd == "wake":
             return cmd_wake(args)
+        if args.cmd == "incidents":
+            return cmd_incidents(args)
         if args.cmd == "demo":
             return cmd_demo(args)
         return 2
