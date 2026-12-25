@@ -115,11 +115,23 @@ def _build_cron_block(interval_secs: int, watch_bin: str, log_path: Path) -> str
     return f"{CRON_BEGIN}\n{line}\n{CRON_END}\n"
 
 
+def _candidate_backends(platform: str | None = None) -> tuple[str, ...]:
+    plat = platform or sys.platform
+    if plat == "darwin":
+        return ("launchd", "cron")
+    if shutil.which("systemctl"):
+        return ("systemd", "cron")
+    return ("cron", "systemd")
+
+
 def _read_crontab() -> str:
     proc = subprocess.run(["crontab", "-l"], capture_output=True, text=True, timeout=10)
-    if proc.returncode != 0:
+    if proc.returncode == 0:
+        return proc.stdout
+    stderr = (proc.stderr or "").strip()
+    if "no crontab for" in stderr.lower():
         return ""
-    return proc.stdout
+    raise RuntimeError(f"crontab -l failed (exit {proc.returncode}): {stderr or 'unknown error'}")
 
 
 def _strip_cron_block(text: str) -> str:
@@ -143,8 +155,7 @@ def _write_crontab(text: str) -> None:
         raise RuntimeError(proc.stderr.strip() or f"crontab exited {proc.returncode}")
 
 
-def schedule_status(backend: str = "auto") -> dict[str, Any]:
-    resolved = _resolve_backend(backend)
+def _single_backend_status(resolved: str) -> dict[str, Any]:
     if resolved == "launchd":
         plist = _launchd_plist_path()
         installed = plist.is_file()
@@ -196,18 +207,35 @@ def schedule_status(backend: str = "auto") -> dict[str, Any]:
 
     # cron
     installed = False
+    error = None
     if shutil.which("crontab"):
         try:
             installed = CRON_BEGIN in _read_crontab()
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
             installed = False
-    return {
+            error = str(exc)
+    out: dict[str, Any] = {
         "backend": "cron",
         "installed": installed,
         "loaded": installed,
         "path": "crontab",
         "interval_secs": None,
     }
+    if error:
+        out["error"] = error
+    return out
+
+
+def schedule_status(backend: str = "auto") -> dict[str, Any]:
+    if backend != "auto":
+        return _single_backend_status(_resolve_backend(backend))
+    candidates = _candidate_backends()
+    statuses = [_single_backend_status(b) for b in candidates]
+    installed_list = [s for s in statuses if s.get("installed") or s.get("loaded")]
+    primary = installed_list[0] if installed_list else statuses[0]
+    result = dict(primary)
+    result["installed_backends"] = [s["backend"] for s in installed_list]
+    return result
 
 
 def install_schedule(
@@ -315,8 +343,7 @@ def install_schedule(
     return result
 
 
-def remove_schedule(backend: str = "auto", *, unload: bool = True) -> dict[str, Any]:
-    resolved = _resolve_backend(backend)
+def _remove_single_backend(resolved: str, *, unload: bool = True) -> dict[str, Any]:
     removed = False
     if resolved == "launchd":
         plist = _launchd_plist_path()
@@ -329,6 +356,9 @@ def remove_schedule(backend: str = "auto", *, unload: bool = True) -> dict[str, 
         if plist.exists():
             plist.unlink()
             removed = True
+        after = _single_backend_status("launchd")
+        if after["installed"] or after["loaded"]:
+            raise RuntimeError(f"launchd schedule {LAUNCHD_LABEL} is still active after removal")
         return {"backend": "launchd", "removed": removed, "path": str(plist)}
 
     if resolved == "systemd":
@@ -347,6 +377,9 @@ def remove_schedule(backend: str = "auto", *, unload: bool = True) -> dict[str, 
                 removed = True
         if removed and unload and shutil.which("systemctl"):
             subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True, timeout=10)
+        after = _single_backend_status("systemd")
+        if after["installed"] or after["loaded"]:
+            raise RuntimeError(f"systemd timer {SYSTEMD_UNIT}.timer is still active after removal")
         return {"backend": "systemd", "removed": removed, "path": str(timer_p)}
 
     # cron
@@ -355,4 +388,21 @@ def remove_schedule(backend: str = "auto", *, unload: bool = True) -> dict[str, 
         if CRON_BEGIN in current:
             _write_crontab(_strip_cron_block(current))
             removed = True
+            after = _single_backend_status("cron")
+            if after["installed"]:
+                raise RuntimeError("cron watcher block still present after removal")
     return {"backend": "cron", "removed": removed, "path": "crontab"}
+
+
+def remove_schedule(backend: str = "auto", *, unload: bool = True) -> dict[str, Any]:
+    if backend != "auto":
+        return _remove_single_backend(_resolve_backend(backend), unload=unload)
+    results = [_remove_single_backend(b, unload=unload) for b in _candidate_backends()]
+    removed_list = [r for r in results if r["removed"]]
+    primary = removed_list[0] if removed_list else results[0]
+    return {
+        "backend": primary["backend"],
+        "removed": bool(removed_list),
+        "path": primary["path"],
+        "removed_backends": [r["backend"] for r in removed_list],
+    }

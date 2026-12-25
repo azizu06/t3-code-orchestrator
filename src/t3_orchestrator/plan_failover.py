@@ -840,30 +840,39 @@ def run_cycle(t3, ids, enabled, plans_for, state, save, now, apply, still_enable
                 print(line)
                 if not apply or not still_enabled(name):
                     continue
-                history["intent"] = dict(target=target, previous=fingerprint(old), at=now, key=key, message=line)
-                save()
-                result = t3.call(ids[name], "configure", snapshot, selection=target)
-                if result["outcome"] == "deferred":
-                    if result.get("reason") == "catalog":
-                        errors = True
-                        print(f"{name}: catalog changed before switch")
-                    if urgent is not None:
-                        urgent.add(name)
-                    history.pop("intent")
+                with ownership.thread_switch_lock(ids[name]) as locked:
+                    if not locked:
+                        print(f"{name}: switch lock held by another controller")
+                        continue
+                    if ownership.thread_switch_owner(ids[name], role=name) == "first-mate":
+                        print(f"{name}: owned by first-mate")
+                        continue
+                    if not still_enabled(name):
+                        continue
+                    history["intent"] = dict(target=target, previous=fingerprint(old), at=now, key=key, message=line)
                     save()
-                    continue
-                snapshot = result["verified"]
-                if not same_target(snapshot["selection"], target):
-                    raise RuntimeError("T3 readback does not confirm the change")
-                snapshots[name] = snapshot
-                history.update(selection=fingerprint(snapshot["selection"]), manual=False, changedAt=now)
-                state.setdefault("outbox", {})[key] = line
-                history.pop("intent")
-                history.get("recoverAfter", {}).pop(destination, None)
-                if name != "hub":
-                    counts[lane] -= 1
-                    counts[destination] += 1
-                save()
+                    result = t3.call(ids[name], "configure", snapshot, selection=target)
+                    if result["outcome"] == "deferred":
+                        if result.get("reason") == "catalog":
+                            errors = True
+                            print(f"{name}: catalog changed before switch")
+                        if urgent is not None:
+                            urgent.add(name)
+                        history.pop("intent")
+                        save()
+                        continue
+                    snapshot = result["verified"]
+                    if not same_target(snapshot["selection"], target):
+                        raise RuntimeError("T3 readback does not confirm the change")
+                    snapshots[name] = snapshot
+                    history.update(selection=fingerprint(snapshot["selection"]), manual=False, changedAt=now)
+                    state.setdefault("outbox", {})[key] = line
+                    history.pop("intent")
+                    history.get("recoverAfter", {}).pop(destination, None)
+                    if name != "hub":
+                        counts[lane] -= 1
+                        counts[destination] += 1
+                    save()
             else:
                 if reason == "no usable plan":
                     print(f"{name}: held; next observed reset {display_reset(reset)}")

@@ -109,15 +109,9 @@ All eight protocol verbs (`TASK`, `ACK`, `UPDATE`, `ASK`, `ANSWER`, `BLOCKED`, `
 
 ## How recovery works
 
-When `first-mate watch` spots a failed or stalled worker, it runs a bounded five-step ladder with one idempotent request ID per task and attempt. Automatic continue, plan switching and worker replacement are each opt-in.
+When `first-mate watch` spots a failed or stalled worker, it runs a bounded ladder using one idempotent request ID per task and attempt. Automatic continue, plan switching and worker replacement are each opt-in. It tries continuing the same thread first, moves quota-hit threads to an eligible equal-or-stronger plan without dropping tiers, replaces a worker in the same worktree only after confirming the old run stopped, and escalates one `BLOCKED` wake at `retry_limit`.
 
-1. Classify the error: quota, transient provider or server error, stuck, crashed, waiting on a person, finished unreported, or task failure.
-2. Continue the same T3 thread when `auto_continue` is on so conversation history and worktree edits stay intact.
-3. On a quota error when `auto_plan_switch` is on, move that thread to an eligible alternate provider and continue it. When `quota-axi` and `dispatch-rules.json` exist, switching follows `agent-route` quota ranking and floors. Otherwise it follows `plan_preference` or live catalog order, and it never silently drops to a weaker model tier.
-4. If the thread cannot be continued or switched and `auto_replace` is on, stop the old run, confirm it is terminal and archived, and launch a replacement in the same worktree with the original contract and permission mode.
-5. At `retry_limit`, escalate one `BLOCKED` wake up to the parent and First Mate with a sanitized summary and one recommendation.
-
-Full failure classes, T3 tool details, cross-session deduplication and single-owner switch arbitration live in [recovery](docs/recovery.md) and [T3 capabilities](docs/t3-capabilities.md).
+Full failure classes, the five-step ladder, cross-session deduplication and single-owner switch arbitration live in [recovery](docs/recovery.md) and [T3 capabilities](docs/t3-capabilities.md).
 
 ## What it will not do
 
@@ -160,7 +154,7 @@ See [T3 capabilities](docs/t3-capabilities.md) and [limits](docs/limits.md) for 
 
 ## Relationship to FirstMate
 
-This project borrows architecture ideas and T3 `/mcp` protocol patterns from [kunchenguid/firstmate](https://github.com/kunchenguid/firstmate), MIT licensed, Copyright (c) 2026 Kun Chen, see [NOTICES.md](NOTICES.md). It targets T3 Code only and keeps the footprint small. If you want tmux or multi-terminal backends, multi-host supervision outside T3 Code, or the full FirstMate runtime, use `kunchenguid/firstmate`.
+This project borrows architecture ideas and T3 `/mcp` protocol patterns from [kunchenguid/firstmate](https://github.com/kunchenguid/firstmate) (MIT, see [NOTICES.md](NOTICES.md)). It targets T3 Code only and keeps the footprint small. If you want tmux or multi-terminal backends, multi-host supervision outside T3 Code, or the full FirstMate runtime, use `kunchenguid/firstmate`.
 
 ## Development
 

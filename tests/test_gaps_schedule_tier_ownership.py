@@ -7,8 +7,10 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 from t3_orchestrator import first_mate, ownership, plan_failover, recovery, scheduler
@@ -487,6 +489,223 @@ class GapsTests(unittest.TestCase):
         self.assertEqual(res2["actions"], [])
         self.assertEqual(ledger.get_task("sm-1")["state"], "active")
         self.assertEqual(ledger.get_task("cm-1")["state"], "question")
+
+    def test_review_regressions_cron_discovery_crontab_error_tier_lock_ask_retry_and_workspace_change(self):
+        # 1. Explicit cron discovered on systemd host + undo keeps disabled file if schedule removal fails
+        cron_store = {"text": "0 9 * * * /usr/bin/true\n"}
+
+        def fake_cron_run(cmd, **kwargs):
+            if cmd[:2] == ["crontab", "-l"]:
+                return subprocess.CompletedProcess(cmd, 0, cron_store["text"], "")
+            if cmd[:2] == ["crontab", "-"]:
+                cron_store["text"] = kwargs.get("input", "")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return subprocess.CompletedProcess(cmd, 1, "", "")
+
+        with mock.patch("t3_orchestrator.scheduler.sys.platform", "linux"), mock.patch(
+            "t3_orchestrator.scheduler.shutil.which",
+            side_effect=lambda x: f"/usr/bin/{x}" if x in ("systemctl", "crontab") else None,
+        ), mock.patch("t3_orchestrator.scheduler.subprocess.run", side_effect=fake_cron_run):
+            scheduler.install_schedule(interval_secs=60, backend="cron", apply=True)
+            st = scheduler.schedule_status("auto")
+            self.assertTrue(st["installed"])
+            self.assertEqual(st["backend"], "cron")
+            self.assertIn("cron", st["installed_backends"])
+            rem = scheduler.remove_schedule("auto")
+            self.assertTrue(rem["removed"])
+            self.assertIn("cron", rem["removed_backends"])
+            self.assertIn("/usr/bin/true", cron_store["text"])
+
+        # Undo preserves off switch if schedule removal fails
+        (self.tmp / "cfg").mkdir(parents=True, exist_ok=True)
+        off_file = self.tmp / "cfg/disabled"
+        off_file.write_text("paused\n", encoding="utf-8")
+        with mock.patch("t3_orchestrator.scheduler.remove_schedule", side_effect=RuntimeError("still active")):
+            with self.assertRaises(RuntimeError):
+                first_mate.main(["init", "--undo"])
+        self.assertTrue(off_file.exists())
+        off_file.unlink()
+
+        # 2. Failed crontab -l (not 'no crontab for') aborts without overwriting
+        def failing_crontab(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 1, "", "crontab: permission denied")
+
+        with mock.patch("t3_orchestrator.scheduler.shutil.which", return_value="/usr/bin/crontab"), mock.patch(
+            "t3_orchestrator.scheduler.subprocess.run", side_effect=failing_crontab
+        ):
+            with self.assertRaises(RuntimeError):
+                scheduler.install_schedule(interval_secs=60, backend="cron", apply=True)
+
+        # 3. Opus never downgrades to gemini-4-neon-low, and missing required high effort rejects candidate
+        self.assertEqual(recovery.infer_model_tier("gemini-4-neon-low"), "easy")
+        providers = [
+            {
+                "providerInstanceId": "claudeAgent",
+                "driverKind": "claudeAgent",
+                "models": [{"id": "claude-opus-5-6", "options": [{"id": "effort", "values": ["medium", "high"]}]}],
+                "constraints": [],
+            },
+            {
+                "providerInstanceId": "antigravity",
+                "driverKind": "antigravity",
+                "models": [{"id": "gemini-4-neon-low", "options": [{"id": "thought_level", "values": ["low"]}]}],
+                "constraints": [],
+            },
+            {
+                "providerInstanceId": "codex",
+                "driverKind": "codex",
+                "models": [{"id": "gpt-6.2-sol-high", "options": [{"id": "reasoningEffort", "values": ["low", "medium"]}]}],
+                "constraints": [],
+            },
+        ]
+        sel_low = recovery.default_plan_selector(
+            {"instanceId": "claudeAgent", "model": "claude-opus-5-6"},
+            providers,
+            preference_order=["antigravity:gemini-4-neon-low", "codex:gpt-6.2-sol-high"],
+        )
+        self.assertIsNone(sel_low)
+
+        # 4. Contention test: holding ownership.thread_switch_lock blocks plan_failover.run_cycle from calling configure
+        t3 = FakeT3Client()
+        proj = t3.ensure_project(str(self.tmp), title="demo")
+        hub_tid = t3.launch_thread({"projectId": proj["projectId"], "title": "hub"})["threadId"]
+        sm_tid = t3.launch_thread({"projectId": proj["projectId"], "title": "backend"})["threadId"]
+        (self.tmp / "cfg/plan-failover").mkdir(parents=True, exist_ok=True)
+        (self.tmp / "cfg/plan-failover/enable-mates").touch()
+        (self.tmp / "cfg/first-mate.json").write_text(
+            json.dumps({"version": 1, "plan_switch_owner": "auto", "opt_ins": {"auto_plan_switch": True}}),
+            encoding="utf-8",
+        )
+        (self.tmp / "cfg/hierarchy.json").write_text(
+            json.dumps({
+                "hub": "hub",
+                "group": {"id": "00000000-0000-4000-8000-000000000010", "name": "hub"},
+                "roles": {"hub": hub_tid, "backend": sm_tid},
+                "managed_failover_roles": ["hub", "backend"],
+            }),
+            encoding="utf-8",
+        )
+
+        class LockStubT3:
+            def __init__(self):
+                self.configured = []
+
+            def snapshot(self, ids):
+                return {
+                    r: {
+                        "thread": {"status": "completed", "latestRunId": "r1"},
+                        "selection": {"instanceId": "claudeAgent", "model": "claude-opus-5-6", "options": []},
+                        "latestRun": {"runId": "r1", "status": "completed"},
+                        "goalStatus": None,
+                        "error": "",
+                    }
+                    for r in ids
+                }
+
+            def eligible(self, ids, snaps):
+                return {r: "claude" for r in ids}, {r: {"claude", "codex"} for r in ids}
+
+            def call(self, thread_id, op="read", *args, **kwargs):
+                if op == "read":
+                    return {
+                        "thread": {"status": "completed", "latestRunId": "r1", "pendingRequestCount": 0},
+                        "selection": plan_failover.PLANS["claude"].selection(False),
+                        "latestRun": {"runId": "r1", "status": "completed"},
+                        "goalStatus": None,
+                        "error": "",
+                    }
+                self.configured.append((thread_id, op))
+                return {"outcome": "ok", "verified": {"selection": kwargs.get("selection")}}
+
+        stub = LockStubT3()
+        plans_low = {
+            "claude": plan_failover.Quota(percent=0, runway=0, refreshed=900.0, hard_exhaustion=True),
+            "codex": plan_failover.Quota(percent=90, runway=7200, refreshed=900.0),
+            "devin": plan_failover.Quota(percent=0, runway=0, refreshed=900.0, hard_exhaustion=True),
+            "agy": plan_failover.Quota(percent=0, runway=0, refreshed=900.0, hard_exhaustion=True),
+            "grok": plan_failover.Quota(percent=0, runway=0, refreshed=900.0, hard_exhaustion=True),
+        }
+        buf = io.StringIO()
+        with ownership.thread_switch_lock(sm_tid) as held:
+            self.assertTrue(held)
+            with contextlib.redirect_stdout(buf):
+                plan_failover.run_cycle(
+                    stub,
+                    {"hub": hub_tid, "backend": sm_tid},
+                    {"backend"},
+                    lambda name, sel: plans_low,
+                    {},
+                    lambda: None,
+                    1000.0,
+                    True,
+                    lambda name: True,
+                    set(),
+                )
+        self.assertEqual(stub.configured, [])
+        self.assertIn("switch lock held", buf.getvalue())
+
+        # 5. Interrupted ASK retry heals missing wake instead of stranding worker
+        ledger = TaskLedger(self.tmp / "state/mate-audit")
+        contract = {
+            "goal": "Check ask retry",
+            "done_when": [{"kind": "command", "value": "true"}],
+            "allowed_scope": ["src/"],
+            "effects": "local",
+            "delivery": "report",
+            "retry_limit": 2,
+        }
+        ledger.create_task(task_id="ask-retry", owner_role="crew-1", parent_role="backend", level="crew-mate", contract=contract)
+        ledger.bind_thread("ask-retry", thread_id=sm_tid)
+        from t3_orchestrator.protocol import build_envelope
+        from t3_orchestrator.watcher import climb_question, deliver_pending_wakes
+
+        # Simulate crash right after record_envelope(ASK), before enqueue_wake ran
+        ledger.record_envelope(
+            build_envelope(sender="crew-1", target="backend", sender_level=2, target_level=1, kind="ASK", task_id="ask-retry", body="Need key")
+        )
+        self.assertEqual([w for w in ledger.pending_wakes() if w.get("task_id") == "ask-retry"], [])
+        res_retry = climb_question(ledger, task_id="ask-retry", question="Need key", escalate_to_hub=False)
+        self.assertEqual(len(res_retry["wakes"]), 1)
+
+        # 6. Changing --project without --create-threads drops stale cached project_id
+        ws_a = self.tmp / "ws_a"
+        ws_b = self.tmp / "ws_b"
+        ws_a.mkdir()
+        ws_b.mkdir()
+        code, _, err = run_cli(
+            ["init", "--apply", "--project", str(ws_a), "--second-mates", "backend", "--create-threads", "--json"],
+            client=t3,
+        )
+        self.assertEqual(code, 0, err)
+        cfg_a = json.loads((self.tmp / "cfg/first-mate.json").read_text(encoding="utf-8"))
+        self.assertTrue(cfg_a["project_id"])
+        code, _, err = run_cli(
+            ["init", "--apply", "--project", str(ws_b), "--no-create-threads", "--json"],
+            client=t3,
+        )
+        self.assertEqual(code, 0, err)
+        cfg_b = json.loads((self.tmp / "cfg/first-mate.json").read_text(encoding="utf-8"))
+        self.assertIsNone(cfg_b["project_id"])
+
+        # Minor 1 & Minor 2: sibling Second Mate task not suppressed by another task's child; superseded DONE wake skipped
+        ledger.create_task(task_id="sm-a", owner_role="ops", parent_role="hub", level="second-mate", contract=contract)
+        ledger.create_task(task_id="sm-b", owner_role="ops", parent_role="hub", level="second-mate", contract=contract)
+        ledger.create_task(task_id="cm-for-a", owner_role="crew-a", parent_role="ops", parent_task_id="sm-a", level="crew-mate", contract=contract)
+        self.assertTrue(recovery.task_has_open_children(ledger, ledger.get_task("sm-a")))
+        self.assertFalse(recovery.task_has_open_children(ledger, ledger.get_task("sm-b")))
+
+        ledger.create_task(task_id="sup-1", owner_role="crew-s", parent_role="backend", level="crew-mate", contract=contract)
+        env1 = build_envelope(sender="crew-s", target="backend", sender_level=2, target_level=1, kind="DONE", task_id="sup-1", body="v1\nEvidence: ok", revision="r1")
+        ledger.record_envelope(env1)
+        ledger.enqueue_wake(target_role="backend", incident_key="report-ready:sup-1:r1", kind="report_ready", payload={"report_revision": env1.client_request_id, "message": "v1"}, task_id="sup-1")
+        env2 = build_envelope(sender="crew-s", target="backend", sender_level=2, target_level=1, kind="DONE", task_id="sup-1", body="v2\nEvidence: ok2", revision="r2")
+        ledger.record_envelope(env2)
+        ledger.enqueue_wake(target_role="backend", incident_key="report-ready:sup-1:r2", kind="report_ready", payload={"report_revision": env2.client_request_id, "message": "v2"}, task_id="sup-1")
+        deliv = deliver_pending_wakes(ledger, t3, {"hub": hub_tid, "backend": sm_tid})
+        # Only r2 should be sent; r1 should be skipped/acked as superseded
+        self.assertEqual(len([s for s in t3.send_log if s["threadId"] == sm_tid and s["message"].startswith("v1")]), 0)
+        self.assertEqual(len([s for s in t3.send_log if s["threadId"] == sm_tid and s["message"].startswith("v2")]), 1)
+
 
 
 

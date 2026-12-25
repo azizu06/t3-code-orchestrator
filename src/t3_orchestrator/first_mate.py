@@ -352,6 +352,9 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
     roles_dst = installed_roles_dir()
 
     if args.undo:
+        # Stop and remove any installed schedule FIRST, while the off switch (if present) still holds.
+        sched_removed = scheduler.remove_schedule()
+        cleared_failover = _clear_hierarchy_failover_roles(h_path)
         removed: list[str] = []
         for target in (cfg_path, off_switch_path()):
             if target.exists():
@@ -363,8 +366,6 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
                 if rf.exists():
                     rf.unlink()
                     removed.append(str(rf))
-        cleared_failover = _clear_hierarchy_failover_roles(h_path)
-        sched_removed = scheduler.remove_schedule()
         result = {
             "ok": True,
             "action": "undo",
@@ -585,10 +586,15 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
             },
         )
 
+    preserved_project_id = (
+        existing_cfg.get("project_id")
+        if existing_cfg.get("project_root") == project_root
+        else None
+    )
     new_cfg = {
         "version": 1,
         "project_root": project_root,
-        "project_id": project_id if opt_ins.get("create_threads") else existing_cfg.get("project_id"),
+        "project_id": project_id if opt_ins.get("create_threads") else preserved_project_id,
         "default_model": args.model or existing_cfg.get("default_model"),
         "runtime_mode": runtime_mode,
         "plan_switch_owner": existing_cfg.get("plan_switch_owner") or "auto",

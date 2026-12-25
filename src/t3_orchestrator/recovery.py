@@ -62,6 +62,7 @@ def sanitize_alert_text(text: str, *, max_len: int = 240) -> str:
 
 
 TIER_RANK = {"easy": 0, "medium": 1, "hard": 2, "top": 3}
+EFFORT_RANK = {"low": 0, "medium": 1, "high": 2, "xhigh": 3, "max": 4, "ultra": 5, "ultrathink": 5}
 TOP_MODEL_TOKENS = ("fable", "gpt-6.3", "astra")
 HARD_MODEL_TOKENS = ("opus", "gemini-4-neon", "swe-2-1-high", "grok-4.7")
 EASY_MODEL_TOKENS = ("haiku", "mini", "flash", "lite", "gpt-6-luna")
@@ -80,31 +81,63 @@ def infer_model_tier(model_id: str | None, *, rules_table: dict[str, Any] | None
     if not mid:
         return "medium"
     if isinstance(rules_table, dict):
+        # 1. Exact model-ID match in dispatch-rules.json takes highest precedence
         for tier in ("top", "hard", "medium", "easy"):
             entries = rules_table.get(tier) or {}
             for profile in entries.values():
                 pm = str((profile or {}).get("model") or "").strip().lower()
-                if pm and (mid == pm or pm in mid or mid in pm):
+                if pm and mid == pm:
                     return tier
+    # 2. Explicit low-tier suffix or easy model token wins before broad family substrings
+    if mid.endswith("-low") or any(tok in mid for tok in EASY_MODEL_TOKENS):
+        return "easy"
     if any(tok in mid for tok in TOP_MODEL_TOKENS):
         return "top"
-    if any(tok in mid for tok in HARD_MODEL_TOKENS) or mid.endswith("-high"):
+    if mid.endswith("-medium"):
+        return "medium"
+    if mid.endswith("-high") or any(tok in mid for tok in HARD_MODEL_TOKENS):
         return "hard"
-    if any(tok in mid for tok in EASY_MODEL_TOKENS) or mid.endswith("-low"):
-        return "easy"
+    if isinstance(rules_table, dict):
+        for tier in ("top", "hard", "medium", "easy"):
+            entries = rules_table.get(tier) or {}
+            for profile in entries.values():
+                pm = str((profile or {}).get("model") or "").strip().lower()
+                if pm and (pm in mid or mid in pm):
+                    return tier
     return "medium"
 
 
-def _build_selection(instance_id: str, model: dict[str, Any], *, preferred_effort: str = "medium") -> dict[str, Any]:
+def _build_selection(
+    instance_id: str,
+    model: dict[str, Any],
+    *,
+    preferred_effort: str = "medium",
+    require_min_effort: bool = False,
+) -> dict[str, Any] | None:
     options = []
+    want = (preferred_effort or "medium").strip().lower()
+    want_rank = EFFORT_RANK.get(want, 1)
     for opt in model.get("options") or []:
         values = opt.get("values") or opt.get("options") or []
-        ids = [v["id"] if isinstance(v, dict) else v for v in values]
-        if preferred_effort in ids:
-            options.append({"id": opt["id"], "value": preferred_effort})
+        ids = [str(v["id"] if isinstance(v, dict) else v) for v in values]
+        effort_ids = [x for x in ids if x.lower() in EFFORT_RANK]
+        if not effort_ids:
+            continue
+        lower_map = {x.lower(): x for x in effort_ids}
+        if want in lower_map:
+            options.append({"id": opt["id"], "value": lower_map[want]})
             break
-        if "medium" in ids:
-            options.append({"id": opt["id"], "value": "medium"})
+        eligible = sorted(
+            (x for x in effort_ids if EFFORT_RANK[x.lower()] >= want_rank),
+            key=lambda x: EFFORT_RANK[x.lower()],
+        )
+        if eligible:
+            options.append({"id": opt["id"], "value": eligible[0]})
+            break
+        if require_min_effort:
+            return None
+        if "medium" in lower_map:
+            options.append({"id": opt["id"], "value": lower_map["medium"]})
             break
     selection: dict[str, Any] = {"instanceId": instance_id, "model": model["id"]}
     if options:
@@ -214,10 +247,18 @@ def default_plan_selector(
             inst = prov.get("providerInstanceId")
             if not inst or inst == cur_instance:
                 continue
-            # Match the exact model selected by dispatch-rules.json for this tier
+            # Match the exact model selected by dispatch-rules.json for this tier and verify tier + effort floor
             models = [m for m in (prov.get("models") or []) if isinstance(m, dict) and m.get("id")]
             pm = (r_model or "").strip().lower()
-            chosen = next((m for m in models if str(m["id"]).lower() == pm or (pm and pm in str(m["id"]).lower())), None)
+            chosen = next(
+                (
+                    m
+                    for m in models
+                    if (str(m["id"]).lower() == pm or (pm and pm in str(m["id"]).lower()))
+                    and TIER_RANK[infer_model_tier(m["id"], rules_table=rules_table)] >= required_rank
+                ),
+                None,
+            )
             if chosen is None:
                 chosen = _pick_model_from_provider(
                     prov,
@@ -226,7 +267,15 @@ def default_plan_selector(
                     rules_table=rules_table,
                 )
             if chosen is not None:
-                return _build_selection(inst, chosen, preferred_effort=r_effort or "medium")
+                eff = (r_effort or ("high" if required_rank >= TIER_RANK["hard"] else "medium")).strip().lower()
+                sel = _build_selection(
+                    inst,
+                    chosen,
+                    preferred_effort=eff,
+                    require_min_effort=(EFFORT_RANK.get(eff, 1) >= EFFORT_RANK["high"]),
+                )
+                if sel is not None:
+                    return sel
         # Fresh quota data existed and no other provider met floors + strength tier: do not fall back to a spent/weak plan
         return None
 
@@ -255,7 +304,15 @@ def default_plan_selector(
                 rules_table=rules_table,
             )
             if chosen is not None:
-                return _build_selection(want_inst, chosen)
+                eff = "high" if required_rank >= TIER_RANK["hard"] else "medium"
+                sel = _build_selection(
+                    want_inst,
+                    chosen,
+                    preferred_effort=eff,
+                    require_min_effort=(required_rank >= TIER_RANK["hard"]),
+                )
+                if sel is not None:
+                    return sel
         return None
 
     # 3. Live catalog order fallback, never silently dropping to a weaker tier
@@ -271,7 +328,15 @@ def default_plan_selector(
             rules_table=rules_table,
         )
         if chosen is not None:
-            return _build_selection(inst, chosen)
+            eff = "high" if required_rank >= TIER_RANK["hard"] else "medium"
+            sel = _build_selection(
+                inst,
+                chosen,
+                preferred_effort=eff,
+                require_min_effort=(required_rank >= TIER_RANK["hard"]),
+            )
+            if sel is not None:
+                return sel
     return None
 
 
@@ -285,7 +350,7 @@ def task_has_open_children(ledger: TaskLedger, task: dict[str, Any]) -> bool:
             continue
         if other.get("parent_task_id") == tid:
             return True
-        if is_second_mate and other.get("parent_role") == owner:
+        if is_second_mate and not other.get("parent_task_id") and other.get("parent_role") == owner:
             return True
     return False
 
@@ -873,6 +938,13 @@ def recover_task(
                     "action": "skipped_switch_locked",
                     "thread_id": thread_id,
                     "reason": "another plan-switch controller holds the per-thread lock",
+                }
+            if ownership.thread_switch_owner(thread_id, role=task.get("owner_role")) == "plan-failover":
+                return {
+                    "task_id": task_id,
+                    "action": "skipped_owned_by_plan_failover",
+                    "thread_id": thread_id,
+                    "reason": "thread plan switching is owned by plan-failover",
                 }
             attempt = pending_attempt or ledger.reserve_attempt(
                 task_id,
