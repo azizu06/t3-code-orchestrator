@@ -1,0 +1,386 @@
+"""End-to-end tests for all 10 required First Mate scenarios against FakeT3Client."""
+from __future__ import annotations
+
+from pathlib import Path
+import tempfile
+import unittest
+
+from t3_orchestrator.ledger import LedgerError, TaskLedger
+from t3_orchestrator.protocol import ProtocolError, build_envelope
+from t3_orchestrator.recovery import RecoveryOptions, recover_task
+from t3_orchestrator.t3_client import FakeT3Client
+from t3_orchestrator.watcher import WatchOptions, deliver_pending_wakes, route_answer, watch_cycle
+
+
+def contract(**overrides):
+    base = {
+        "goal": "Implement parser fix",
+        "done_when": [{"kind": "command", "value": "python3 -m unittest"}],
+        "allowed_scope": ["src/", "tests/"],
+        "effects": "local",
+        "delivery": "pr",
+        "retry_limit": 2,
+    }
+    base.update(overrides)
+    return base
+
+
+class FirstMateE2ETests(unittest.TestCase):
+    def setup_fleet(self, tmp: str):
+        ledger = TaskLedger(Path(tmp))
+        t3 = FakeT3Client()
+        proj = t3.ensure_project("/tmp/demo-repo", title="demo")
+        hub = t3.launch_thread({"projectId": proj["projectId"], "title": "hub"})
+        sm = t3.launch_thread({"projectId": proj["projectId"], "title": "backend"})
+        roles = {"hub": hub["threadId"], "backend": sm["threadId"]}
+        return ledger, t3, proj["projectId"], roles
+
+    def spawn_worker(self, ledger: TaskLedger, t3: FakeT3Client, proj_id: str, task_id: str, **c_overrides):
+        ledger.create_task(
+            task_id=task_id,
+            owner_role=f"crew-{task_id}",
+            parent_role="backend",
+            level="crew-mate",
+            contract=contract(**c_overrides),
+        )
+        launched = t3.launch_thread(
+            {
+                "projectId": proj_id,
+                "title": f"crew-{task_id}",
+                "modelSelection": {"instanceId": "codex", "model": "gpt-6.2-sol"},
+                "workspaceStrategy": {"type": "worktree", "branch": f"fm/{task_id}"},
+                "message": f"[backend] TASK: [id={task_id}] Do work",
+            }
+        )
+        ledger.bind_thread(
+            task_id,
+            thread_id=launched["threadId"],
+            run_id=launched["runId"],
+            worktree_path=launched["worktreePath"],
+            branch=launched["branch"],
+            provider_instance="codex",
+            model="gpt-6.2-sol",
+        )
+        ledger.record_envelope(
+            build_envelope(
+                sender="backend",
+                target=f"crew-{task_id}",
+                sender_level=1,
+                target_level=2,
+                kind="TASK",
+                task_id=task_id,
+                body="Do work",
+            )
+        )
+        ledger.record_envelope(
+            build_envelope(
+                sender=f"crew-{task_id}",
+                target="backend",
+                sender_level=2,
+                target_level=1,
+                kind="ACK",
+                task_id=task_id,
+                body="Starting",
+            )
+        )
+        return launched["threadId"]
+
+    # Scenario 1: Person -> First Mate -> Second Mate -> Crew Mate -> checked result back up
+    def test_01_full_hierarchy_checked_delivery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger, t3, proj_id, _ = self.setup_fleet(tmp)
+            ledger.create_task(
+                task_id="req-1",
+                owner_role="backend",
+                parent_role="hub",
+                level="second-mate",
+                contract=contract(),
+            )
+            ledger.record_envelope(
+                build_envelope(
+                    sender="hub", target="backend", sender_level=0, target_level=1,
+                    kind="TASK", task_id="req-1", body="Fix parser",
+                )
+            )
+            ledger.create_task(
+                task_id="req-1-crew",
+                parent_task_id="req-1",
+                owner_role="crew-1",
+                parent_role="backend",
+                level="crew-mate",
+                contract=contract(),
+            )
+            worker_tid = t3.launch_thread({"projectId": proj_id, "title": "crew-1", "message": "work"})["threadId"]
+            ledger.bind_thread("req-1-crew", thread_id=worker_tid)
+            done_crew = build_envelope(
+                sender="crew-1", target="backend", sender_level=2, target_level=1,
+                kind="DONE", task_id="req-1-crew", body="Fixed.\nEvidence: unittest passed",
+            )
+            ledger.record_envelope(done_crew)
+            ledger.verify_task(
+                "req-1-crew",
+                verifier_role="backend",
+                checks_passed=True,
+                detail="ran tests",
+                report_revision=done_crew.client_request_id,
+            )
+            ledger.deliver_task("req-1-crew", summary="Crew verified")
+
+            done_sm = build_envelope(
+                sender="backend", target="hub", sender_level=1, target_level=0,
+                kind="DONE", task_id="req-1", body="Parser fixed.\nEvidence: PR #10 CI green",
+            )
+            ledger.record_envelope(done_sm)
+            ledger.verify_task(
+                "req-1",
+                verifier_role="hub",
+                checks_passed=True,
+                detail="PR #10 CI green",
+                report_revision=done_sm.client_request_id,
+            )
+            final = ledger.deliver_task("req-1", summary="Parser fix ready in PR #10")
+            self.assertEqual(final["state"], "delivered")
+
+    # Scenario 2: Crew Mate fails mid-task -> continued once, finishes, one result, no duplicate worker
+    def test_02_worker_fails_mid_task_continued_once_no_duplicate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger, t3, proj_id, roles = self.setup_fleet(tmp)
+            wtid = self.spawn_worker(ledger, t3, proj_id, "t2")
+            launches_before = len(t3.launch_log)
+            t3.simulate_run_result(wtid, "failed", error="503 service unavailable")
+
+            res = watch_cycle(
+                ledger, t3, roles,
+                opts=WatchOptions(report_only=False, auto_continue=True),
+                now=1000.0,
+            )
+            self.assertEqual(res["actions"][0]["action"], "continued")
+            self.assertEqual(len(t3.launch_log), launches_before)  # no duplicate worker launched
+            self.assertEqual(ledger.get_task("t2")["attempts"], 1)
+
+            # Worker finishes on continuation and reports DONE once
+            t3.simulate_run_result(wtid, "completed")
+            done_t2 = build_envelope(
+                sender="crew-t2", target="backend", sender_level=2, target_level=1,
+                kind="DONE", task_id="t2", body="Done.\nEvidence: pytest green",
+            )
+            ledger.record_envelope(done_t2)
+            ledger.verify_task(
+                "t2",
+                verifier_role="backend",
+                checks_passed=True,
+                detail="pytest green",
+                report_revision=done_t2.client_request_id,
+            )
+            delivered = ledger.deliver_task("t2", summary="t2 done")
+            self.assertEqual(delivered["state"], "delivered")
+
+    # Scenario 3: Quota runs out -> moves to eligible plan with work intact (plus fallback to replace if refused)
+    def test_03_quota_exhausted_switches_plan_with_work_intact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger, t3, proj_id, roles = self.setup_fleet(tmp)
+            wtid = self.spawn_worker(ledger, t3, proj_id, "t3")
+            original_wt = ledger.get_task("t3")["worktree_path"]
+            t3.simulate_run_result(wtid, "failed", error="429 quota exceeded for codex")
+
+            res = watch_cycle(
+                ledger, t3, roles,
+                opts=WatchOptions(report_only=False, auto_plan_switch=True, auto_replace=True),
+                now=1000.0,
+            )
+            self.assertEqual(res["actions"][0]["action"], "switched_plan")
+            self.assertEqual(t3.threads[wtid].model_selection["instanceId"], "claudeAgent")
+            self.assertEqual(ledger.get_task("t3")["worktree_path"], original_wt)
+            self.assertEqual(ledger.get_task("t3")["thread_id"], wtid)
+
+            # Also verify Step 4 fallback when T3 refuses in-place configure
+            wtid2 = self.spawn_worker(ledger, t3, proj_id, "t3b")
+            wt2_path = ledger.get_task("t3b")["worktree_path"]
+            t3.threads[wtid2].refuse_configure = True
+            t3.simulate_run_result(wtid2, "failed", error="rate limit 429")
+            res2 = recover_task(
+                ledger, t3, "t3b",
+                opts=RecoveryOptions(auto_plan_switch=True, auto_replace=True),
+                apply=True,
+                now=1100.0,
+            )
+            self.assertEqual(res2["action"], "replaced")
+            self.assertTrue(t3.threads[wtid2].archived)
+            self.assertEqual(ledger.get_task("t3b")["worktree_path"], wt2_path)
+            self.assertNotEqual(ledger.get_task("t3b")["thread_id"], wtid2)
+
+    # Scenario 4: Watcher killed between send and record -> rerun sends nothing twice
+    def test_04_watcher_crash_between_send_and_record_no_duplicate_send(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger, t3, _, roles = self.setup_fleet(tmp)
+            ledger.enqueue_wake(
+                target_role="hub",
+                incident_key="inc-crash-1",
+                kind="worker_failed",
+                payload={"detail": "worker failed"},
+            )
+            t3.fail_after_next_send = True  # server commits send, then reply is lost before DB record!
+            first = deliver_pending_wakes(ledger, t3, roles, now=1000.0)
+            self.assertEqual(len(first["unconfirmed"]), 1)
+            self.assertEqual(len(t3.send_log), 1)
+            self.assertIsNone(ledger.pending_wakes()[0]["sent_at"])
+
+            # Watcher restarts and reruns with same durable wake + same clientRequestId
+            second = deliver_pending_wakes(ledger, t3, roles, now=1005.0)
+            self.assertEqual(len(second["sent"]), 1)
+            self.assertEqual(len(t3.send_log), 1)  # deduplicated by clientRequestId, NOT sent twice!
+            self.assertIsNotNone(ledger.pending_wakes()[0]["sent_at"])
+
+    # Scenario 5: Retry limit reached -> one BLOCKED reaches First Mate
+    def test_05_retry_limit_escalates_one_blocked_to_first_mate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger, t3, proj_id, roles = self.setup_fleet(tmp)
+            wtid = self.spawn_worker(ledger, t3, proj_id, "t5", retry_limit=1)
+            t3.simulate_run_result(wtid, "failed", error="500 internal error")
+
+            # Attempt 1 continues
+            r1 = watch_cycle(
+                ledger, t3, roles,
+                opts=WatchOptions(report_only=False, auto_continue=True),
+                now=1000.0,
+            )
+            self.assertEqual(r1["actions"][0]["action"], "continued")
+
+            # Fails again -> retry limit (1/1) reached -> BLOCKED escalates to backend AND hub
+            t3.simulate_run_result(wtid, "failed", error="500 internal error again")
+            r2 = watch_cycle(
+                ledger, t3, roles,
+                opts=WatchOptions(report_only=False, auto_continue=True),
+                now=1100.0,
+            )
+            self.assertEqual(r2["actions"][0]["action"], "escalated_blocked")
+            self.assertEqual(ledger.get_task("t5")["state"], "blocked")
+            hub_msgs = [m for m in t3.send_log if m["threadId"] == roles["hub"]]
+            self.assertEqual(len(hub_msgs), 1)
+            self.assertIn("BLOCKED", hub_msgs[0]["message"])
+
+            # Subsequent watch cycles do NOT escalate again
+            r3 = watch_cycle(
+                ledger, t3, roles,
+                opts=WatchOptions(report_only=False, auto_continue=True),
+                now=1200.0,
+            )
+            hub_msgs_after = [m for m in t3.send_log if m["threadId"] == roles["hub"]]
+            self.assertEqual(len(hub_msgs_after), 1)
+
+    # Scenario 6: External-effect task fails -> no automatic restart
+    def test_06_external_effect_task_never_auto_restarts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger, t3, proj_id, roles = self.setup_fleet(tmp)
+            wtid = self.spawn_worker(ledger, t3, proj_id, "t6", effects="external", retry_limit=2)
+            sends_before = len(t3.send_log)
+            t3.simulate_run_result(wtid, "failed", error="503 timeout during external deploy")
+
+            res = watch_cycle(
+                ledger, t3, roles,
+                opts=WatchOptions(report_only=False, auto_continue=True, auto_plan_switch=True, auto_replace=True),
+                now=1000.0,
+            )
+            self.assertEqual(res["actions"][0]["action"], "escalated_blocked")
+            self.assertEqual(ledger.get_task("t6")["attempts"], 0)
+            worker_sends = [m for m in t3.send_log[sends_before:] if m["threadId"] == wtid]
+            self.assertEqual(worker_sends, [])
+
+    # Scenario 7: Worker question climbs to First Mate and answer returns to the right worker
+    def test_07_worker_question_climbs_and_answer_returns_to_worker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger, t3, proj_id, roles = self.setup_fleet(tmp)
+            wtid = self.spawn_worker(ledger, t3, proj_id, "t7")
+            t3.simulate_question(wtid, "req-port", "Which port should the service bind?")
+
+            res = watch_cycle(
+                ledger, t3, roles,
+                opts=WatchOptions(report_only=False, auto_continue=True),
+                now=1000.0,
+            )
+            self.assertEqual(res["actions"][0]["action"], "question_escalated")
+            self.assertEqual(ledger.get_task("t7")["attempts"], 0)  # NOT restarted!
+            hub_msgs = [m for m in t3.send_log if m["threadId"] == roles["hub"]]
+            self.assertEqual(len(hub_msgs), 1)
+            self.assertIn("Which port", hub_msgs[0]["message"])
+
+            routed = route_answer(
+                ledger, t3,
+                task_id="t7",
+                answer="Use port 8080",
+                request_id="req-port",
+                answers_map={"port": "8080"},
+                role_threads=roles,
+                now=1050.0,
+            )
+            self.assertEqual(routed["legs"], ["hub->backend", "backend->crew-t7"])
+            self.assertEqual(t3.threads[wtid].pending_questions, {})
+            self.assertEqual(ledger.get_task("t7")["state"], "active")
+
+    # Scenario 8: First Mate thread replaced -> state rebuilds full picture from ledger + T3
+    def test_08_ledger_survives_first_mate_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger1, t3, proj_id, roles = self.setup_fleet(tmp)
+            wtid = self.spawn_worker(ledger1, t3, proj_id, "t8")
+            t3.simulate_question(wtid, "req-8", "Confirm region?")
+            watch_cycle(ledger1, t3, roles, opts=WatchOptions(report_only=False), now=1000.0)
+
+            # Simulate brand-new First Mate process opening the same SQLite ledger on disk
+            ledger2 = TaskLedger(Path(tmp))
+            open_tasks = ledger2.list_tasks(include_terminal=False)
+            hub_wakes = ledger2.pending_wakes(target_role="hub")
+            incidents = ledger2.open_incidents()
+            self.assertEqual(len(open_tasks), 1)
+            self.assertEqual(open_tasks[0]["state"], "question")
+            self.assertEqual(len(hub_wakes), 1)
+            self.assertEqual(len(incidents), 1)
+
+    # Scenario 9: T3 unreachable -> nothing is restarted or declared dead
+    def test_09_t3_unreachable_restarts_nothing_and_marks_unknown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger, t3, proj_id, roles = self.setup_fleet(tmp)
+            self.spawn_worker(ledger, t3, proj_id, "t9")
+            t3.reachable = False
+
+            res = watch_cycle(
+                ledger, t3, roles,
+                opts=WatchOptions(report_only=False, auto_continue=True, auto_plan_switch=True, auto_replace=True),
+                now=1000.0,
+            )
+            self.assertEqual(res["status"], "unknown")
+            self.assertFalse(res["t3_reachable"])
+            self.assertEqual(ledger.get_task("t9")["attempts"], 0)
+            self.assertEqual(ledger.get_task("t9")["state"], "active")
+
+    # Scenario 10: DONE without evidence or with failing check is not reported as finished
+    def test_10_done_without_evidence_or_failing_check_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger, t3, proj_id, _ = self.setup_fleet(tmp)
+            self.spawn_worker(ledger, t3, proj_id, "t10")
+            with self.assertRaises(ProtocolError):
+                build_envelope(
+                    sender="crew-t10", target="backend", sender_level=2, target_level=1,
+                    kind="DONE", task_id="t10", body="Finished, trust me.",
+                )
+            done_t10 = build_envelope(
+                sender="crew-t10", target="backend", sender_level=2, target_level=1,
+                kind="DONE", task_id="t10", body="Finished.\nEvidence: ran build",
+            )
+            ledger.record_envelope(done_t10)
+            # Still reported -> cannot deliver!
+            with self.assertRaises(LedgerError):
+                ledger.deliver_task("t10", summary="All done")
+            # Verification fails -> still cannot deliver!
+            ledger.verify_task(
+                "t10",
+                verifier_role="backend",
+                checks_passed=False,
+                detail="tests failed",
+                report_revision=done_t10.client_request_id,
+            )
+            with self.assertRaises(LedgerError):
+                ledger.deliver_task("t10", summary="All done")
+
+
+if __name__ == "__main__":
+    unittest.main()
