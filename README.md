@@ -85,6 +85,8 @@ flowchart TD
     failover -->|sets model| t3[T3 Code]
     t3 --> db[(T3 database)]
     db -->|read only| status[mate-status]
+    status ~~~ space["<br/><br/><br/>"]
+    style space fill:none,stroke:none
 ```
 
 The [handoff sequence](docs/commands.md#a-handoff) shows how a task goes out and comes back.
