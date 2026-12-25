@@ -224,6 +224,18 @@ class TaskLedger:
             if "ask_path_json" not in cols:
                 conn.execute("ALTER TABLE tasks ADD COLUMN ask_path_json TEXT NOT NULL DEFAULT '[]'")
             conn.execute(
+                """INSERT INTO incident_history (
+                    incident_key, task_id, kind, detail, first_seen, last_seen, notified_at, cleared_at
+                )
+                SELECT i.incident_key, i.task_id, i.kind, i.detail, i.first_seen, i.last_seen, i.notified_at, i.cleared_at
+                FROM incidents i
+                WHERE i.cleared_at IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM incident_history h
+                      WHERE h.incident_key = i.incident_key AND h.cleared_at = i.cleared_at
+                  )"""
+            )
+            conn.execute(
                 "INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('version', ?)",
                 (str(SCHEMA_VERSION),),
             )

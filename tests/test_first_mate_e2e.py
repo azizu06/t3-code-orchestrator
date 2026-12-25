@@ -582,6 +582,20 @@ class FirstMateE2ETests(unittest.TestCase):
             self.assertTrue(any(i["cleared_at"] == 900.0 for i in matching))
             self.assertTrue(any(i["cleared_at"] is None for i in matching))
 
+            # Pre-upgrade cleared incidents in `incidents` migrate into `incident_history` on open
+            with ledger._write_tx() as conn:
+                conn.execute(
+                    """INSERT OR REPLACE INTO incidents (
+                        incident_key, task_id, kind, detail, first_seen, last_seen, notified_at, cleared_at
+                    ) VALUES (?,?,?,?,?,?,?,?)""",
+                    ("legacy-inc:t12-a", "t12-a", "overdue_ack", "legacy cleared cause", 10.0, 20.0, 20.0, 30.0),
+                )
+            reopened = TaskLedger(Path(tmp))
+            reopened.record_incident("legacy-inc:t12-a", kind="overdue_ack", detail="new recurrence", task_id="t12-a", now=40.0)
+            legacy_rows = [i for i in reopened.list_incidents(include_cleared=True) if i["incident_key"] == "legacy-inc:t12-a"]
+            self.assertEqual(len(legacy_rows), 2)
+            self.assertTrue(any(i["cleared_at"] == 30.0 and i["detail"] == "legacy cleared cause" for i in legacy_rows))
+
             # Interrupted wake insert leaves incident unnotified so retry still emits the wake
             orig_enqueue = ledger.enqueue_wake
 
