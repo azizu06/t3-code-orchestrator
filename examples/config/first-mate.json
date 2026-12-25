@@ -1,6 +1,7 @@
 {
   "version": 1,
   "project_root": "/path/to/your/workspace",
+  "runtime_mode": "approval-required",
   "group": {
     "id": "00000000-0000-4000-8000-000000000010",
     "name": "hub"

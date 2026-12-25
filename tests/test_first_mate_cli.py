@@ -172,7 +172,7 @@ class FirstMateCliTests(unittest.TestCase):
         st = json.loads(out)
         self.assertEqual(len(st["waiting_on_person"]), 1)
 
-        # Answer climbs back down, worker finishes, parent verifies with --run-checks, then delivers
+        # Answer climbs back down, worker finishes, parent verifies with --run-checks + --revision, then delivers
         code, out, err = run_cli(
             ["task", "answer", "t-restart", "--body", "Use 300s", "--request-id", "req-q1"],
             client=t3,
@@ -182,8 +182,18 @@ class FirstMateCliTests(unittest.TestCase):
             ["task", "done", "t-restart", "--body", "Cache fixed.\nEvidence: true exited 0"]
         )
         self.assertEqual(code, 0, err)
+        done_rev = json.loads(out)["evidence"]["report_revision"]
         code, out, err = run_cli(
-            ["task", "verify", "t-restart", "--verifier", "backend", "--run-checks"]
+            [
+                "task",
+                "verify",
+                "t-restart",
+                "--verifier",
+                "backend",
+                "--revision",
+                done_rev,
+                "--run-checks",
+            ]
         )
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["state"], "verified")
@@ -200,12 +210,224 @@ class FirstMateCliTests(unittest.TestCase):
         self.assertTrue(res["ok"])
         self.assertEqual(res["steps"][-1]["final_state"], "delivered")
 
-        # Off switch disables watch and recover --apply
+        # Off switch disables watch, init --apply, launch, answer, and recover --apply
         (self.tmp / "cfg").mkdir(parents=True, exist_ok=True)
         (self.tmp / "cfg" / "disabled").touch()
         code, out, err = run_cli(["watch", "--apply"], client=FakeT3Client())
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["status"], "disabled")
+        code, out, err = run_cli(["init", "--apply"], client=FakeT3Client())
+        self.assertEqual(code, 1)
+        self.assertIn("off switch is active", err)
+
+    def test_review_regressions_safety_gates_and_second_mate_assignment(self):
+        t3 = FakeT3Client()
+        # Refuse to overwrite invalid/Markdown hierarchy without --force
+        (self.tmp / "cfg").mkdir(parents=True, exist_ok=True)
+        (self.tmp / "cfg" / "hierarchy.json").write_text("# Notes\nnot json\n", encoding="utf-8")
+        code, out, err = run_cli(["init", "--apply", "--create-threads", "--project", str(self.workspace)], client=t3)
+        self.assertEqual(code, 1)
+        self.assertIn("invalid", err)
+        # Doctor also fails on invalid hierarchy
+        code, out, err = run_cli(["doctor", "--offline", "--json"], client=t3)
+        self.assertEqual(code, 1)
+        self.assertFalse(json.loads(out)["ok"])
+        (self.tmp / "cfg" / "hierarchy.json").unlink()
+
+        # Init defaults to approval-required (not hardcoded full-access) and checks hooks when enabled
+        code, out, err = run_cli(
+            [
+                "init",
+                "--apply",
+                "--create-threads",
+                "--enable-auto-plan-switch",
+                "--enable-hooks",
+                "--project",
+                str(self.workspace),
+                "--second-mates",
+                "backend",
+                "--json",
+            ],
+            client=t3,
+        )
+        self.assertEqual(code, 0, err)
+        init_res = json.loads(out)
+        self.assertEqual(init_res["runtime_mode"], "approval-required")
+        self.assertIn("hooks", init_res)
+        hub_tid = init_res["threads"]["hub"]["thread_id"]
+        backend_tid = init_res["threads"]["backend"]["thread_id"]
+        self.assertEqual(t3.threads[hub_tid].runtime_mode, "approval-required")
+        hdata = json.loads((self.tmp / "cfg" / "hierarchy.json").read_text())
+        self.assertIn("backend", hdata["managed_failover_roles"])
+
+        # Dead thread ID in hierarchy is NOT adopted; init recreates it
+        t3.threads[backend_tid].archived = True
+        code, out, err = run_cli(
+            [
+                "init",
+                "--apply",
+                "--create-threads",
+                "--project",
+                str(self.workspace),
+                "--second-mates",
+                "backend",
+                "--json",
+            ],
+            client=t3,
+        )
+        self.assertEqual(code, 0, err)
+        reinit = json.loads(out)
+        self.assertEqual(reinit["threads"]["backend"]["action"], "recreated")
+        new_backend_tid = reinit["threads"]["backend"]["thread_id"]
+        self.assertNotEqual(new_backend_tid, backend_tid)
+
+        # Disabling auto_plan_switch clears managed_failover_roles
+        code, out, err = run_cli(
+            ["init", "--apply", "--no-enable-auto-plan-switch", "--json"],
+            client=t3,
+        )
+        self.assertEqual(code, 0, err)
+        hdata = json.loads((self.tmp / "cfg" / "hierarchy.json").read_text())
+        self.assertEqual(hdata["managed_failover_roles"], [])
+
+        # Second Mate task assigns to bound thread instead of launching a new one, with full metadata
+        threads_before = len(t3.threads)
+        code, out, err = run_cli(
+            [
+                "task",
+                "create",
+                "sm-1",
+                "--owner",
+                "backend",
+                "--parent",
+                "hub",
+                "--level",
+                "second-mate",
+                "--goal",
+                "Audit API retries",
+                "--done-when",
+                "All retries bounded",
+                "--scope",
+                "src/api/",
+                "--effects",
+                "local",
+                "--delivery",
+                "report",
+                "--approval-quote",
+                "ship the audit",
+                "--approval-scope",
+                "read-only audit",
+            ]
+        )
+        self.assertEqual(code, 0, err)
+        code, out, err = run_cli(["task", "launch", "sm-1"], client=t3)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(t3.threads), threads_before)
+        sent_msg = t3.threads[new_backend_tid].messages[-1]["text"]
+        self.assertIn("Role contract:", sent_msg)
+        self.assertIn("Approval quote: ship the audit", sent_msg)
+        self.assertIn("first-mate task done sm-1", sent_msg)
+
+        # Verify refuses auto-passing manual assertion checks and refuses overriding --failed
+        code, out, err = run_cli(
+            ["task", "done", "sm-1", "--body", "Audited.\nEvidence: checked 4 endpoints"]
+        )
+        self.assertEqual(code, 0, err)
+        rev = json.loads(out)["evidence"]["report_revision"]
+        code, out, err = run_cli(
+            ["task", "verify", "sm-1", "--verifier", "hub", "--revision", rev, "--run-checks"]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("manual done_when checks", err)
+        code, out, err = run_cli(
+            ["task", "verify", "sm-1", "--verifier", "hub", "--revision", rev, "--failed", "--run-checks"]
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out)["state"], "failed")
+
+        # Crew Mate launch honors stored --branch and respects opt_ins.create_threads + recover opt_ins
+        proj_id = list(t3.projects.keys())[0]
+        code, out, err = run_cli(
+            [
+                "task",
+                "create",
+                "cm-branch",
+                "--owner",
+                "crew-branch",
+                "--parent",
+                "backend",
+                "--level",
+                "crew-mate",
+                "--goal",
+                "Add test",
+                "--done-cmd",
+                "true",
+                "--scope",
+                "tests/",
+                "--branch",
+                "fm/cm-branch",
+            ]
+        )
+        self.assertEqual(code, 0, err)
+        code, out, err = run_cli(["task", "launch", "cm-branch", "--project-id", proj_id], client=t3)
+        self.assertEqual(code, 0, err)
+        cm_tid = json.loads(out)["launch"]["threadId"]
+        self.assertEqual(t3.threads[cm_tid].branch, "fm/cm-branch")
+
+        # recover --apply honors opt_ins (auto_continue/switch/replace all false -> does not mutate)
+        t3.simulate_run_result(cm_tid, "failed", error="429 quota exceeded")
+        code, out, err = run_cli(["recover", "cm-branch", "--apply"], client=t3)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["action"], "would_switch_plan")
+        self.assertEqual(len(t3.configure_log), 0)
+
+        # start includes question text, and off switch gates task answer
+        t3.simulate_question(cm_tid, "req-q9", "Which timeout?")
+        run_cli(["watch", "--apply"], client=t3)
+        code, out, err = run_cli(["start", "--role", "hub", "--json"], client=t3)
+        self.assertEqual(code, 0, err)
+        qs = json.loads(out)["open_questions"]
+        self.assertEqual(qs[0]["question_text"], "Which timeout?")
+
+        (self.tmp / "cfg" / "disabled").touch()
+        code, out, err = run_cli(
+            ["task", "answer", "cm-branch", "--body", "30s", "--request-id", "req-q9"],
+            client=t3,
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("off switch is active", err)
+        (self.tmp / "cfg" / "disabled").unlink()
+
+        # Disabling create_threads blocks new Crew Mate launch
+        run_cli(["init", "--apply", "--no-create-threads", "--json"], client=t3)
+        run_cli(
+            [
+                "task",
+                "create",
+                "cm-blocked",
+                "--owner",
+                "crew-b",
+                "--parent",
+                "backend",
+                "--level",
+                "crew-mate",
+                "--goal",
+                "Blocked launch",
+                "--done-cmd",
+                "true",
+                "--scope",
+                "tests/",
+            ]
+        )
+        code, out, err = run_cli(["task", "launch", "cm-blocked", "--project-id", proj_id], client=t3)
+        self.assertEqual(code, 1)
+        self.assertIn("create_threads=false", err)
+
+        # Doctor catches corrupt first-mate.json
+        (self.tmp / "cfg" / "first-mate.json").write_text("{corrupt", encoding="utf-8")
+        code, out, err = run_cli(["doctor", "--offline", "--json"], client=t3)
+        self.assertEqual(code, 1)
+        self.assertFalse(json.loads(out)["ok"])
 
 
 if __name__ == "__main__":

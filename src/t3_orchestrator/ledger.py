@@ -461,9 +461,15 @@ class TaskLedger:
         message: str,
         workspace_strategy: dict[str, Any] | None = None,
         delegated_from: dict[str, Any] | None = None,
+        runtime_mode: str = "approval-required",
         now: float | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Validate contract and depth, reserve initial launch attempt, and return (attempt, launch_payload)."""
+        valid_runtime_modes = ("approval-required", "auto-accept-edits", "auto", "full-access")
+        if runtime_mode not in valid_runtime_modes:
+            raise LedgerError(
+                f"invalid runtime_mode {runtime_mode!r}; expected one of {', '.join(valid_runtime_modes)}"
+            )
         task = self.get_task(task_id)
         if task is None:
             raise LedgerError(f"unknown task {task_id!r}")
@@ -480,7 +486,7 @@ class TaskLedger:
             "projectId": project_id,
             "title": f"{task['owner_role']} · {task_id}",
             "modelSelection": dict(model_selection),
-            "runtimeMode": "full-access",
+            "runtimeMode": runtime_mode,
             "message": message,
             "clientRequestId": attempt["request_id"],
             "_meta": {

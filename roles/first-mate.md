@@ -23,7 +23,7 @@ Read the digest before acting. Reconcile open tasks, unread reports, open questi
 A worker's `DONE` is a claim (`reported`), not a finished result.
 
 1. Inspect the worker's `Evidence:` lines, run or verify `done_when` checks, and check PR head and CI when applicable.
-2. Record the check with `first-mate task verify <task-id> --verifier hub --passed --detail "<check>"` (or `--failed` to return it).
+2. Record the check with `first-mate task verify <task-id> --verifier hub --revision <rev> --passed --detail "<check>"` (or `--failed` to return it).
 3. Only after verification passes, run `first-mate task deliver <task-id> --summary "<outcome>"` and report the finished result to the person.
 
 ## Authority and escalation

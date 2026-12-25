@@ -42,6 +42,8 @@ from t3_orchestrator.watcher import WatchOptions, climb_question, route_answer, 
 ROLES_SOURCE_DIR = REPO_ROOT / "roles"
 ROLE_FILES = ("first-mate.md", "second-mate.md", "crew-mate.md")
 ROLE_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+RUNTIME_MODES = ("approval-required", "auto-accept-edits", "auto", "full-access")
+DEFAULT_RUNTIME_MODE = "approval-required"
 
 
 def first_mate_config_path() -> Path:
@@ -56,31 +58,60 @@ def installed_roles_dir() -> Path:
     return config_dir() / "roles"
 
 
-def load_first_mate_config() -> dict[str, Any]:
+def _default_first_mate_config() -> dict[str, Any]:
+    return {
+        "version": 1,
+        "project_root": None,
+        "runtime_mode": DEFAULT_RUNTIME_MODE,
+        "group": {"id": None, "name": "hub"},
+        "opt_ins": {
+            "create_threads": False,
+            "watcher_enabled": False,
+            "auto_continue": False,
+            "auto_plan_switch": False,
+            "auto_replace": False,
+            "hooks_enabled": False,
+        },
+        "watcher": {
+            "ack_timeout_secs": 300,
+            "stuck_after_secs": 1800,
+            "review_reminder_secs": 1800,
+            "pause_file": None,
+        },
+        "roles_dir": str(installed_roles_dir()),
+        "off_switch": str(off_switch_path()),
+    }
+
+
+def load_first_mate_config(*, strict: bool = True) -> dict[str, Any]:
     path = first_mate_config_path()
     if not path.is_file():
-        return {
-            "version": 1,
-            "project_root": None,
-            "group": {"id": None, "name": "hub"},
-            "opt_ins": {
-                "create_threads": False,
-                "watcher_enabled": False,
-                "auto_continue": False,
-                "auto_plan_switch": False,
-                "auto_replace": False,
-                "hooks_enabled": False,
-            },
-            "watcher": {
-                "ack_timeout_secs": 300,
-                "stuck_after_secs": 1800,
-                "review_reminder_secs": 1800,
-                "pause_file": None,
-            },
-            "roles_dir": str(installed_roles_dir()),
-            "off_switch": str(off_switch_path()),
-        }
-    return json.loads(path.read_text(encoding="utf-8"))
+        return _default_first_mate_config()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        if strict:
+            raise ValueError(f"invalid first-mate config at {path}: {exc}") from exc
+        return _default_first_mate_config()
+    if not isinstance(raw, dict):
+        if strict:
+            raise ValueError(f"invalid first-mate config at {path}: expected JSON object")
+        return _default_first_mate_config()
+    opt_ins = raw.get("opt_ins")
+    if opt_ins is not None and not isinstance(opt_ins, dict):
+        if strict:
+            raise ValueError(f"invalid first-mate config at {path}: opt_ins must be a JSON object")
+        return _default_first_mate_config()
+    rm = raw.get("runtime_mode")
+    if rm is not None and rm not in RUNTIME_MODES:
+        if strict:
+            raise ValueError(f"invalid first-mate config at {path}: invalid runtime_mode {rm!r}")
+        return _default_first_mate_config()
+    merged = _default_first_mate_config()
+    merged.update(raw)
+    if isinstance(opt_ins, dict):
+        merged["opt_ins"] = {**merged["opt_ins"], **opt_ins}
+    return merged
 
 
 def _write_json(path: Path, data: dict[str, Any], *, mode: int = 0o600) -> None:
@@ -152,6 +183,74 @@ def _safe_load_hierarchy() -> tuple[dict[str, str], str | None, tuple[str, ...]]
         return {}, None, ()
 
 
+def _load_hierarchy_strict(*, allow_missing: bool = True) -> tuple[dict[str, str], str | None, tuple[str, ...]]:
+    h_path = hierarchy_path()
+    if not h_path.exists():
+        if allow_missing:
+            return {}, None, ()
+        raise ValueError(f"hierarchy file not found at {h_path}")
+    return load_hierarchy()
+
+
+def _resolve_role_file(level: str) -> Path:
+    if level == "first-mate":
+        fname = "first-mate.md"
+    elif level == "second-mate":
+        fname = "second-mate.md"
+    else:
+        fname = "crew-mate.md"
+    installed = installed_roles_dir() / fname
+    return installed if installed.is_file() else (ROLES_SOURCE_DIR / fname)
+
+
+def _hook_registration_status() -> tuple[bool, str, str]:
+    guard = shutil.which("t3-delegate-guard") or str(Path.home() / ".local/bin/t3-delegate-guard")
+    guard_ok = Path(guard).is_file() and os.access(guard, os.X_OK)
+    if not guard_ok:
+        return (
+            False,
+            f"t3-delegate-guard not found at {guard}",
+            "Run ./install.sh to link t3-delegate-guard into ~/.local/bin",
+        )
+    candidates = [
+        Path.home() / ".claude/settings.json",
+        Path.home() / ".codex/hooks.json",
+    ]
+    registered_in: list[str] = []
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if "t3-delegate-guard" in text:
+            registered_in.append(str(path))
+    if registered_in:
+        return True, f"t3-delegate-guard registered in {', '.join(registered_in)}", ""
+    return (
+        False,
+        f"t3-delegate-guard present ({guard}) but not registered in ~/.claude/settings.json or ~/.codex/hooks.json",
+        f"Add PreToolUse command hook pointing to {guard} (see docs/operations.md#delegation-hook)",
+    )
+
+
+def _clear_hierarchy_failover_roles(h_path: Path) -> bool:
+    if not h_path.is_file():
+        return False
+    try:
+        raw = json.loads(h_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(raw, dict):
+        return False
+    if raw.get("managed_failover_roles") == []:
+        return False
+    raw["managed_failover_roles"] = []
+    _write_json(h_path, raw)
+    return True
+
+
 def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
     cfg_path = first_mate_config_path()
     h_path = hierarchy_path()
@@ -169,19 +268,48 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
                 if rf.exists():
                     rf.unlink()
                     removed.append(str(rf))
+        cleared_failover = _clear_hierarchy_failover_roles(h_path)
         result = {
             "ok": True,
             "action": "undo",
             "removed": removed,
+            "cleared_failover_roles": cleared_failover,
             "note": "Existing T3 threads and handoffs.sqlite were preserved.",
         }
         if args.json:
             print(json.dumps(result, indent=2))
         else:
-            print(f"Undo complete. Removed {len(removed)} files. Existing T3 threads and ledger preserved.")
+            extra = " Cleared managed_failover_roles." if cleared_failover else ""
+            print(f"Undo complete. Removed {len(removed)} files.{extra} Existing T3 threads and ledger preserved.")
         return 0
 
-    existing_cfg = load_first_mate_config()
+    if args.apply and off_switch_path().exists():
+        raise ValueError(
+            f"off switch is active ({off_switch_path()}); remove it before running `first-mate init --apply`"
+        )
+
+    if cfg_path.exists():
+        try:
+            existing_cfg = load_first_mate_config(strict=True)
+        except ValueError as exc:
+            if not args.force:
+                raise ValueError(f"{exc}; repair it or pass --force to replace") from exc
+            existing_cfg = _default_first_mate_config()
+    else:
+        existing_cfg = _default_first_mate_config()
+
+    if h_path.exists():
+        try:
+            existing_ids, existing_group_id, existing_managed = _load_hierarchy_strict(allow_missing=False)
+        except (OSError, ValueError) as exc:
+            if not args.force:
+                raise ValueError(
+                    f"existing hierarchy file {h_path} is invalid ({exc}); repair it or pass --force to replace"
+                ) from exc
+            existing_ids, existing_group_id, existing_managed = {}, None, ()
+    else:
+        existing_ids, existing_group_id, existing_managed = {}, None, ()
+
     opt_ins = dict(existing_cfg.get("opt_ins") or {})
     flag_map = {
         "create_threads": args.create_threads,
@@ -204,6 +332,10 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
             if val is not None:
                 opt_ins[key] = bool(val)
 
+    runtime_mode = args.runtime_mode or existing_cfg.get("runtime_mode") or DEFAULT_RUNTIME_MODE
+    if runtime_mode not in RUNTIME_MODES:
+        raise ValueError(f"invalid --runtime-mode {runtime_mode!r}")
+
     second_mates: list[str] = []
     if args.second_mates:
         for raw in args.second_mates.split(","):
@@ -216,13 +348,13 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
                 second_mates.append(name)
 
     project_root = str(Path(args.project or existing_cfg.get("project_root") or Path.cwd()).resolve())
-    existing_ids, existing_group_id, existing_managed = _safe_load_hierarchy()
     group_id = existing_group_id or (existing_cfg.get("group") or {}).get("id") or str(uuid.uuid4())
     group_name = args.group_name or (existing_cfg.get("group") or {}).get("name") or "hub"
 
     plan: dict[str, Any] = {
         "mode": "apply" if args.apply else "dry-run",
         "project_root": project_root,
+        "runtime_mode": runtime_mode,
         "config_path": str(cfg_path),
         "hierarchy_path": str(h_path),
         "roles_dir": str(roles_dst),
@@ -240,6 +372,9 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
         "threads": {},
         "roles_installed": [],
     }
+    if opt_ins.get("hooks_enabled"):
+        hook_ok, hook_detail, hook_fix = _hook_registration_status()
+        plan["hooks"] = {"registered": hook_ok, "detail": hook_detail, "next_step": hook_fix}
 
     if not args.apply:
         if args.json:
@@ -247,6 +382,7 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
         else:
             print("First Mate init (dry run — pass --apply to write files and apply opt-ins)")
             print(f"  Project root:  {project_root}")
+            print(f"  Runtime mode:  {runtime_mode}")
             print(f"  Config file:   {cfg_path}")
             print(f"  Roles dir:     {roles_dst}")
             print(f"  Group:         {group_name} ({group_id})")
@@ -280,6 +416,11 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
         proj = t3.ensure_project(project_root, title=Path(project_root).name)
         project_id = proj["projectId"]
         selection = _pick_default_selection(t3, args.model)
+        all_live_ids = {
+            t["threadId"]
+            for t in t3.list_threads()
+            if not t.get("archived") and t.get("threadId")
+        }
         existing_threads = {
             t["title"]: t["threadId"]
             for t in t3.list_threads(project_id=project_id)
@@ -287,8 +428,12 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
         }
         desired_roles = ["hub", *second_mates]
         for role in desired_roles:
-            tid = role_ids.get(role) or existing_threads.get(role)
-            if tid:
+            stored_tid = role_ids.get(role)
+            if stored_tid and stored_tid in all_live_ids:
+                tid = stored_tid
+                action = "adopted"
+            elif existing_threads.get(role):
+                tid = existing_threads[role]
                 action = "adopted"
             else:
                 launched = t3.launch_thread(
@@ -296,11 +441,11 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
                         "projectId": project_id,
                         "title": role,
                         "modelSelection": selection,
-                        "runtimeMode": "full-access",
+                        "runtimeMode": runtime_mode,
                     },
                 )
                 tid = launched["threadId"]
-                action = "created"
+                action = "recreated" if stored_tid else "created"
             grouped = False
             try:
                 t3.group_thread(tid, {"id": group_id, "name": group_name}, action="group")
@@ -310,11 +455,27 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
             role_ids[role] = tid
             plan["threads"][role] = {"thread_id": tid, "action": action, "grouped": grouped}
 
-        managed = list(existing_managed) if existing_managed else []
         if opt_ins.get("auto_plan_switch"):
+            managed = list(existing_managed) if existing_managed else []
             for r in desired_roles:
                 if r not in managed:
                     managed.append(r)
+        else:
+            managed = []
+        _write_json(
+            h_path,
+            {
+                "hub": "hub",
+                "group": {"id": group_id, "name": group_name},
+                "roles": role_ids,
+                "managed_failover_roles": managed,
+            },
+        )
+    elif h_path.is_file() and role_ids:
+        if not opt_ins.get("auto_plan_switch"):
+            managed = []
+        else:
+            managed = list(existing_managed) if existing_managed else list(role_ids.keys())
         _write_json(
             h_path,
             {
@@ -328,6 +489,7 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
     new_cfg = {
         "version": 1,
         "project_root": project_root,
+        "runtime_mode": runtime_mode,
         "group": {"id": group_id, "name": group_name},
         "opt_ins": opt_ins,
         "watcher": existing_cfg.get("watcher")
@@ -351,6 +513,11 @@ def cmd_init(args: argparse.Namespace, client: T3Client | None = None) -> int:
             print(f"  Installed {len(plan['roles_installed'])} role file(s) in {roles_dst}.")
         for role, info in plan["threads"].items():
             print(f"  {role}: {info['action']} ({info['thread_id']})")
+        if opt_ins.get("hooks_enabled"):
+            h_info = plan.get("hooks") or {}
+            print(f"  Hooks:      {h_info.get('detail')}")
+            if h_info.get("next_step"):
+                print(f"              {h_info['next_step']}")
         print(f"  Off switch: {plan['off_switch']}")
         print(f"  Undo:       {plan['undo']}")
     return 0
@@ -392,12 +559,15 @@ def cmd_doctor(args: argparse.Namespace, client: T3Client | None = None) -> int:
 
     # 4. Config & role files
     cfg_path = first_mate_config_path()
-    add(
-        "config",
-        "ok" if cfg_path.is_file() else "warn",
-        str(cfg_path) if cfg_path.is_file() else f"{cfg_path} not initialized",
-        "" if cfg_path.is_file() else "Run: first-mate init --apply",
-    )
+    loaded_cfg: dict[str, Any] | None = None
+    if cfg_path.is_file():
+        try:
+            loaded_cfg = load_first_mate_config(strict=True)
+            add("config", "ok", str(cfg_path))
+        except ValueError as exc:
+            add("config", "fail", str(exc), f"Repair {cfg_path} or run: first-mate init --apply --force")
+    else:
+        add("config", "warn", f"{cfg_path} not initialized", "Run: first-mate init --apply")
     missing_roles = [r for r in ROLE_FILES if not (installed_roles_dir() / r).is_file()]
     add(
         "role_files",
@@ -420,15 +590,24 @@ def cmd_doctor(args: argparse.Namespace, client: T3Client | None = None) -> int:
         add("ledger", "warn", f"{db} not yet created", "Run: first-mate init --apply")
 
     # 6. Hierarchy config
-    ids, group_id, managed = _safe_load_hierarchy()
-    add(
-        "hierarchy",
-        "ok" if ids else "warn",
-        f"{len(ids)} role(s) in group {group_id}" if ids else f"{hierarchy_path()} missing or invalid",
-        "" if ids else "Run: first-mate init --apply --create-threads",
-    )
+    h_path = hierarchy_path()
+    ids: dict[str, str] = {}
+    group_id: str | None = None
+    if h_path.exists():
+        try:
+            ids, group_id, _ = _load_hierarchy_strict(allow_missing=False)
+            add("hierarchy", "ok", f"{len(ids)} role(s) in group {group_id}")
+        except (OSError, ValueError) as exc:
+            add(
+                "hierarchy",
+                "fail",
+                f"{h_path} is invalid: {exc}",
+                f"Repair {h_path} or run: first-mate init --apply --create-threads --force",
+            )
+    else:
+        add("hierarchy", "warn", f"{h_path} not configured", "Run: first-mate init --apply --create-threads")
 
-    # 7. Off switch
+    # 7. Off switch & optional hooks check
     disabled = off_switch_path().exists()
     add(
         "off_switch",
@@ -436,6 +615,9 @@ def cmd_doctor(args: argparse.Namespace, client: T3Client | None = None) -> int:
         f"Paused by {off_switch_path()}" if disabled else "Active (no off-switch file)",
         f"Remove with: rm {off_switch_path()}" if disabled else "",
     )
+    if loaded_cfg and (loaded_cfg.get("opt_ins") or {}).get("hooks_enabled"):
+        h_ok, h_detail, h_fix = _hook_registration_status()
+        add("hooks", "ok" if h_ok else "warn", h_detail, h_fix)
 
     # 8. Optional quota-axi
     qa = shutil.which("quota-axi")
@@ -539,7 +721,25 @@ def cmd_start(args: argparse.Namespace, client: T3Client | None = None) -> int:
     if not role_file.is_file():
         role_file = ROLES_SOURCE_DIR / role_file.name
 
-    open_questions = [t for t in scoped if t["state"] == "question"]
+    open_questions: list[dict[str, Any]] = []
+    for t in scoped:
+        if t["state"] != "question":
+            continue
+        q_text = ""
+        q_req = t.get("pending_request_id")
+        live_qs = (live_map.get(t["task_id"]) or {}).get("questions") or []
+        if live_qs:
+            q_text = str(live_qs[0].get("question") or live_qs[0].get("prompt") or live_qs[0].get("text") or "")
+            q_req = q_req or live_qs[0].get("requestId")
+        if not q_text:
+            for env in reversed(ledger.list_envelopes(t["task_id"])):
+                if env.get("kind") == "ASK":
+                    q_text = str(env.get("body") or "")
+                    break
+        enriched = dict(t)
+        enriched["question_text"] = q_text
+        enriched["question_request_id"] = q_req
+        open_questions.append(enriched)
     unread_reports = [t for t in scoped if t["state"] == "reported"]
     blocked_or_failed = [t for t in scoped if t["state"] in ("blocked", "failed")]
     active_tasks = [t for t in scoped if t["state"] in ("pending", "assigned", "active", "verified")]
@@ -577,11 +777,17 @@ def cmd_start(args: argparse.Namespace, client: T3Client | None = None) -> int:
     if unread_reports:
         print(f"\n## Unread reports awaiting verification ({len(unread_reports)})")
         for t in unread_reports:
-            print(f"  - {t['task_id']}: run `first-mate task verify {t['task_id']} --verifier {role} --passed|--failed --detail ...`")
+            rev = (t.get("evidence") or {}).get("report_revision") or "<rev>"
+            print(
+                f"  - {t['task_id']}: run `first-mate task verify {t['task_id']}"
+                f" --verifier {role} --revision {rev} --passed|--failed --detail ...`"
+            )
     if open_questions:
         print(f"\n## Open questions ({len(open_questions)})")
         for t in open_questions:
-            print(f"  - {t['task_id']}: ask_path={t.get('ask_path')}")
+            req_s = f" request={t['question_request_id']}" if t.get("question_request_id") else ""
+            q_s = f" — {t['question_text']}" if t.get("question_text") else ""
+            print(f"  - {t['task_id']}: ask_path={t.get('ask_path')}{req_s}{q_s}")
     if incidents:
         print(f"\n## Unresolved incidents ({len(incidents)})")
         for inc in incidents:
@@ -652,25 +858,63 @@ def cmd_status(args: argparse.Namespace, client: T3Client | None = None) -> int:
     return 0
 
 
-def _run_done_when_checks(contract: dict[str, Any], cwd: Path | None) -> tuple[bool, str]:
+def _run_done_when_checks(contract: dict[str, Any], cwd: Path | None) -> tuple[bool, bool, int, str]:
     results: list[str] = []
     all_ok = True
+    has_manual = False
+    exec_count = 0
     for check in contract.get("done_when") or []:
         kind = check.get("kind")
         val = check.get("value", "")
         if kind == "command":
-            proc = subprocess.run(val, shell=True, cwd=cwd, capture_output=True, text=True, timeout=120)
-            ok = proc.returncode == 0
+            exec_count += 1
+            try:
+                proc = subprocess.run(val, shell=True, cwd=cwd, capture_output=True, text=True, timeout=120)
+                ok = proc.returncode == 0
+                results.append(f"cmd `{val}` -> exit {proc.returncode}")
+            except subprocess.TimeoutExpired:
+                ok = False
+                results.append(f"cmd `{val}` -> timed out after 120s")
             all_ok = all_ok and ok
-            results.append(f"cmd `{val}` -> exit {proc.returncode}")
         elif kind == "file":
+            exec_count += 1
             target = (cwd / val) if (cwd and not Path(val).is_absolute()) else Path(val)
             ok = target.exists()
             all_ok = all_ok and ok
             results.append(f"file `{val}` -> {'exists' if ok else 'missing'}")
         else:
+            has_manual = True
             results.append(f"{kind} `{val}` -> manual")
-    return all_ok, "; ".join(results) or "no executable checks"
+    return all_ok, has_manual, exec_count, "; ".join(results) or "no executable checks"
+
+
+def _format_task_message(task: dict[str, Any], contract: Any, *, attempt_request_id: str) -> str:
+    task_id = task["task_id"]
+    role_file = _resolve_role_file(str(task["level"]))
+    lines = [
+        f"[{task['parent_role']}] TASK: [id={task_id}] {contract.goal}",
+        f"Attempt-ID: {attempt_request_id}",
+        f"Role contract: {role_file}",
+        f"Allowed scope: {', '.join(contract.allowed_scope)}",
+        f"Effects: {contract.effects} | Delivery: {contract.delivery} | Retry limit: {contract.retry_limit}",
+        f"Done when: {', '.join(f'{x.kind}: {x.value}' for x in contract.done_when)}",
+    ]
+    if contract.approval_quote is not None:
+        lines.append(f"Approval quote: {contract.approval_quote.quote}")
+        lines.append(f"Approval scope: {contract.approval_quote.scope}")
+        if contract.approval_quote.source_message_id:
+            lines.append(f"Approval source: {contract.approval_quote.source_message_id}")
+    lines.extend(
+        [
+            "Report commands:",
+            f'  ACK:     first-mate task ack {task_id} --body "<starting note>"',
+            f'  UPDATE:  first-mate task update {task_id} --body "<progress>"',
+            f'  ASK:     first-mate task ask {task_id} --body "<question and recommendation>"',
+            f'  BLOCKED: first-mate task blocked {task_id} --body "<error and recommendation>"',
+            f'  DONE:    first-mate task done {task_id} --body "<summary>\\nEvidence: <proof>"',
+        ]
+    )
+    return "\n".join(lines)
 
 
 def cmd_task(args: argparse.Namespace, client: T3Client | None = None) -> int:
@@ -712,40 +956,109 @@ def cmd_task(args: argparse.Namespace, client: T3Client | None = None) -> int:
         return 0
 
     if sub == "launch":
+        if off_switch_path().exists():
+            raise ValueError(
+                f"off switch is active ({off_switch_path()}); remove it before launching or assigning tasks"
+            )
+        cfg = load_first_mate_config(strict=True)
+        opt_ins = cfg.get("opt_ins") or {}
         t3 = client or McpT3Client()
         task = ledger.get_task(args.task_id)
         if task is None:
             raise LedgerError(f"unknown task {args.task_id!r}")
+        c = validate_contract(task["contract"], depth=int(task["depth"]))
+
+        # Second Mate tasks assign to an existing bound thread in hierarchy.json rather than launching a new thread
+        if task["level"] == "second-mate":
+            ids, _, _ = _load_hierarchy_strict(allow_missing=False)
+            bound_tid = ids.get(task["owner_role"])
+            if not bound_tid:
+                raise ValueError(
+                    f"Second Mate role {task['owner_role']!r} is not bound in {hierarchy_path()}; "
+                    "run `first-mate init --apply --create-threads`"
+                )
+            live_threads = {
+                t["threadId"]: t for t in t3.list_threads() if not t.get("archived") and t.get("threadId")
+            }
+            if bound_tid not in live_threads:
+                raise ValueError(
+                    f"bound thread {bound_tid!r} for role {task['owner_role']!r} is not live in T3; "
+                    "run `first-mate init --apply --create-threads`"
+                )
+            attempt = ledger.reserve_attempt(
+                args.task_id,
+                "launch",
+                allow_initial_launch=True,
+            )
+            msg = _format_task_message(task, c, attempt_request_id=attempt["request_id"])
+            sent = t3.send_message(
+                bound_tid,
+                msg,
+                mode="auto",
+                client_request_id=attempt["request_id"],
+            )
+            ledger.bind_thread(
+                args.task_id,
+                thread_id=bound_tid,
+                run_id=sent.get("runId"),
+                worktree_path=task.get("worktree_path"),
+                branch=task.get("branch"),
+            )
+            ledger.finish_attempt(
+                args.task_id,
+                attempt["attempt_no"],
+                "started",
+                run_id=sent.get("runId"),
+                thread_id=bound_tid,
+            )
+            env = build_envelope(
+                sender=task["parent_role"],
+                target=task["owner_role"],
+                sender_level=max(0, int(task["depth"]) - 1),
+                target_level=int(task["depth"]),
+                kind="TASK",
+                task_id=args.task_id,
+                body=c.goal,
+                strict_adjacent=(int(task["depth"]) - max(0, int(task["depth"]) - 1) == 1),
+            )
+            updated = ledger.record_envelope(env)
+            print(json.dumps({"task": updated, "assigned": {"threadId": bound_tid, **sent}}, indent=2))
+            return 0
+
+        if not opt_ins.get("create_threads"):
+            raise ValueError(
+                "creating worker threads is disabled in first-mate.json (opt_ins.create_threads=false); "
+                "enable it with `first-mate init --apply --create-threads`"
+            )
+        if not args.project_id:
+            raise ValueError("--project-id is required when launching a new Crew Mate thread")
         selection = _pick_default_selection(t3, args.model)
+        runtime_mode = args.runtime_mode or cfg.get("runtime_mode") or DEFAULT_RUNTIME_MODE
+        branch = args.branch or task.get("branch")
         ws: dict[str, Any]
         if task.get("worktree_path"):
             ws = {"type": "existing_worktree", "worktreePath": task["worktree_path"]}
-        elif args.branch:
-            ws = {"type": "worktree", "branch": args.branch, "baseRef": args.base_ref, "startFromOrigin": False}
+        elif branch:
+            ws = {"type": "worktree", "branch": branch, "baseRef": args.base_ref, "startFromOrigin": False}
         else:
             ws = {"type": "root"}
-        c = validate_contract(task["contract"], depth=int(task["depth"]))
-        msg = (
-            f"[{task['parent_role']}] TASK: [id={args.task_id}] {c.goal}\n"
-            f"Allowed scope: {', '.join(c.allowed_scope)}\n"
-            f"Effects: {c.effects} | Delivery: {c.delivery}\n"
-            f"Done when: {', '.join(x.value for x in c.done_when)}\n"
-            f"Report ACK when starting and DONE with an Evidence: line when checks pass."
-        )
+        placeholder = _format_task_message(task, c, attempt_request_id="pending")
         attempt, payload = ledger.prepare_worker_launch(
             args.task_id,
             project_id=args.project_id,
             model_selection=selection,
-            message=msg,
+            message=placeholder,
             workspace_strategy=ws,
+            runtime_mode=runtime_mode,
         )
+        payload["message"] = _format_task_message(task, c, attempt_request_id=attempt["request_id"])
         launched = t3.launch_thread(payload)
         ledger.bind_thread(
             args.task_id,
             thread_id=launched["threadId"],
             run_id=launched.get("runId"),
             worktree_path=task.get("worktree_path") or launched.get("worktreePath"),
-            branch=task.get("branch") or launched.get("branch"),
+            branch=branch or launched.get("branch"),
             provider_instance=selection["instanceId"],
             model=selection["model"],
         )
@@ -801,6 +1114,10 @@ def cmd_task(args: argparse.Namespace, client: T3Client | None = None) -> int:
         return 0
 
     if sub == "answer":
+        if off_switch_path().exists():
+            raise ValueError(
+                f"off switch is active ({off_switch_path()}); remove it before routing answers"
+            )
         t3 = client or McpT3Client()
         ids, _, _ = _safe_load_hierarchy()
         res = route_answer(
@@ -818,20 +1135,31 @@ def cmd_task(args: argparse.Namespace, client: T3Client | None = None) -> int:
         task = ledger.get_task(args.task_id)
         if task is None:
             raise LedgerError(f"unknown task {args.task_id!r}")
-        passed = args.passed
+        if not (args.passed or args.failed or args.run_checks):
+            raise ValueError("pass --passed, --failed, or --run-checks")
         detail = args.detail or ""
         if args.run_checks:
             cwd = Path(task["worktree_path"]) if task.get("worktree_path") else None
-            checks_ok, check_summary = _run_done_when_checks(task["contract"], cwd)
-            passed = checks_ok
+            exec_ok, has_manual, exec_count, check_summary = _run_done_when_checks(task["contract"], cwd)
             detail = f"{detail}; {check_summary}".strip("; ") if detail else check_summary
-        report_rev = args.revision or (task.get("evidence") or {}).get("report_revision") or ""
+            if args.failed:
+                passed = False
+            elif has_manual or exec_count == 0:
+                if not args.passed:
+                    raise ValueError(
+                        "contract includes manual done_when checks; pass --passed or --failed explicitly"
+                    )
+                passed = bool(exec_ok)
+            else:
+                passed = bool(exec_ok)
+        else:
+            passed = bool(args.passed) and not bool(args.failed)
         updated = ledger.verify_task(
             args.task_id,
             verifier_role=args.verifier,
             checks_passed=bool(passed),
             detail=detail,
-            report_revision=report_rev,
+            report_revision=args.revision,
             evidence_ref=args.ref,
         )
         print(json.dumps(updated, indent=2))
@@ -898,12 +1226,12 @@ def cmd_recover(args: argparse.Namespace, client: T3Client | None = None) -> int
     if args.apply and off_switch_path().exists():
         print(json.dumps({"status": "disabled", "off_switch": str(off_switch_path())}, indent=2))
         return 0
-    cfg = load_first_mate_config()
+    cfg = load_first_mate_config(strict=True)
     opt_ins = cfg.get("opt_ins") or {}
     opts = RecoveryOptions(
-        auto_continue=bool(args.apply or opt_ins.get("auto_continue", False)),
-        auto_plan_switch=bool(args.apply or opt_ins.get("auto_plan_switch", False)),
-        auto_replace=bool(args.apply or opt_ins.get("auto_replace", False)),
+        auto_continue=bool(opt_ins.get("auto_continue", False)) or bool(args.auto_continue),
+        auto_plan_switch=bool(opt_ins.get("auto_plan_switch", False)) or bool(args.auto_plan_switch),
+        auto_replace=bool(opt_ins.get("auto_replace", False)) or bool(args.auto_replace),
     )
     ledger = TaskLedger(default_ledger_root())
     t3 = client or McpT3Client()
@@ -1047,6 +1375,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--second-mates", help="Comma-separated Second Mate role names (e.g. backend,ops).")
     p_init.add_argument("--group-name", default="hub", help="T3 thread group name.")
     p_init.add_argument("--model", help="Explicit provider:model for new threads (e.g. codex:gpt-6.2-sol).")
+    p_init.add_argument(
+        "--runtime-mode",
+        choices=RUNTIME_MODES,
+        default=None,
+        help="T3 runtimeMode for created threads (default: approval-required; full-access is opt-in).",
+    )
     p_init.add_argument("--login", action="store_true", help="Run t3-mcp login before creating threads.")
     p_init.add_argument("--create-threads", action=argparse.BooleanOptionalAction, default=None)
     p_init.add_argument("--enable-watcher", action=argparse.BooleanOptionalAction, default=None)
@@ -1094,8 +1428,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     tl = tsub.add_parser("launch")
     tl.add_argument("task_id")
-    tl.add_argument("--project-id", required=True)
+    tl.add_argument("--project-id", help="Required when launching a new Crew Mate thread.")
     tl.add_argument("--model")
+    tl.add_argument("--runtime-mode", choices=RUNTIME_MODES, default=None)
     tl.add_argument("--branch")
     tl.add_argument("--base-ref", default="HEAD")
 
@@ -1123,7 +1458,7 @@ def build_parser() -> argparse.ArgumentParser:
     grp.add_argument("--failed", action="store_true")
     tvf.add_argument("--run-checks", action="store_true")
     tvf.add_argument("--detail", default="")
-    tvf.add_argument("--revision")
+    tvf.add_argument("--revision", required=True)
     tvf.add_argument("--ref")
 
     td = tsub.add_parser("deliver")
@@ -1149,6 +1484,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec = sub.add_parser("recover", help="Inspect or run the recovery ladder for one task.")
     p_rec.add_argument("task_id")
     p_rec.add_argument("--apply", action="store_true")
+    p_rec.add_argument("--auto-continue", action="store_true")
+    p_rec.add_argument("--auto-plan-switch", action="store_true")
+    p_rec.add_argument("--auto-replace", action="store_true")
 
     p_wake = sub.add_parser("wake", help="List or acknowledge queued wakes.")
     wsub = p_wake.add_subparsers(dest="wake_cmd", required=True)

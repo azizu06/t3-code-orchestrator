@@ -27,9 +27,9 @@ class InstallTests(unittest.TestCase):
                 check=True,
             )
             self.assertIn("Linked 15 commands", done.stdout)
-            self.assertTrue((home / ".config/t3-orchestrator/hierarchy.json").is_file())
+            self.assertFalse((home / ".config/t3-orchestrator/hierarchy.json").exists())
+            self.assertFalse((home / ".config/t3-orchestrator/first-mate.json").exists())
             self.assertTrue((home / ".config/t3-orchestrator/routing.json").is_file())
-            self.assertTrue((home / ".config/t3-orchestrator/first-mate.json").is_file())
 
             # first-mate demo works offline immediately after install
             demo = subprocess.run(
