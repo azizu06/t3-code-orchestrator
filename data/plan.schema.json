@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Parallel work plan",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tasks"],
+  "properties": {
+    "tasks": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "task", "kind", "difficulty", "writes", "tabs", "after", "needs", "gated", "verify", "check", "minutes", "pick", "fallback", "reviewer"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^T[0-9]{1,2}$"},
+          "title": {"type": "string", "minLength": 3, "maxLength": 80},
+          "task": {"type": "string", "minLength": 10, "maxLength": 1500},
+          "kind": {"enum": ["mechanical", "research", "review", "bounded-impl", "engineering", "ui", "architecture", "writing", "computer-use", "form-fill", "image-gen"]},
+          "difficulty": {"enum": ["easy", "medium", "hard", "top"]},
+          "writes": {"type": "array", "items": {"type": "string", "minLength": 1}},
+          "tabs": {"type": "array", "items": {"type": "string", "minLength": 1}},
+          "after": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "why", "detail"],
+              "properties": {
+                "id": {"type": "string", "pattern": "^T[0-9]{1,2}$"},
+                "why": {"enum": ["same_file", "same_tab", "needs_result", "review_before_merge"]},
+                "detail": {"type": "string", "minLength": 5}
+              }
+            }
+          },
+          "needs": {"type": "array", "items": {"enum": ["gui", "form", "signed-in-chrome", "image", "connector"]}},
+          "gated": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["action", "quote"],
+              "properties": {
+                "action": {"enum": ["send", "submit", "post", "publish", "spend", "delete", "merge", "deploy", "account"]},
+                "quote": {"type": "string"}
+              }
+            }
+          },
+          "verify": {"type": "string", "minLength": 5},
+          "check": {"enum": ["direct", "partial", "none"]},
+          "minutes": {"type": "number", "minimum": 1, "maximum": 600},
+          "pick": {"$ref": "#/$defs/route"},
+          "fallback": {"$ref": "#/$defs/route"},
+          "reviewer": {"$ref": "#/$defs/route"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["plan", "model", "effort"],
+      "properties": {
+        "plan": {"enum": ["claude", "codex", "agy", "grok", "devin"]},
+        "model": {"type": "string", "minLength": 2},
+        "effort": {"enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]}
+      }
+    }
+  }
+}

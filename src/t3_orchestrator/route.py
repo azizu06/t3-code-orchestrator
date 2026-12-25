@@ -233,8 +233,8 @@ def codex_route(kind, ambiguity=None, blast=None, check=None, difficulty=None, c
     return model, effort, line
 
 
-def read_quota():
-    """Return {provider: {scope: row}} from quota-axi, or raise ValueError."""
+def quota_providers():
+    """Return quota-axi's provider list, or raise ValueError."""
     binary, env = quota_command()
     if not binary:
         raise ValueError("quota-axi was not found on PATH")
@@ -251,8 +251,13 @@ def read_quota():
         providers = None
     if not isinstance(providers, list):
         raise ValueError("quota-axi gave no usable quota data")
+    return providers
+
+
+def read_quota():
+    """Return {provider: {scope: row}} from quota-axi, or raise ValueError."""
     rows = {}
-    for item in providers:
+    for item in quota_providers():
         if (item.get("state") or {}).get("stale"):
             continue
         available = (item.get("quotaSemantics") or {}).get("effectiveAvailability") or []

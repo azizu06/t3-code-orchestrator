@@ -1,0 +1,39 @@
+{
+  "planners": [
+    {"plan": "devin", "line": "claude-opus", "effort": "low"},
+    {"plan": "devin", "line": "claude-fable", "effort": "low"},
+    {"plan": "codex", "line": "gpt-astra", "effort": "low"},
+    {"plan": "agy", "line": "gemini-neon", "effort": "low"},
+    {"plan": "claude", "line": "claude-opus", "effort": "low"}
+  ],
+  "planner_seconds": 120,
+  "brief_chars": 12000,
+  "devin_planner_dir": null,
+  "plans": {
+    "claude": {"provider": "claudeAgent", "effort_option": "effort", "vendors": ["claude"], "scope": "all_models", "floor": 20, "last": true, "slots": 2},
+    "codex": {"provider": "codex", "effort_option": "reasoningEffort", "vendors": ["gpt"], "scope": "all_models", "floor": 1, "slots": 4},
+    "agy": {"provider": "antigravity", "effort_option": "thought_level", "vendors": ["gemini"], "scope": "gemini", "floor": 1, "slots": 1},
+    "grok": {"command": "plan-worker", "vendors": ["grok"], "models": ["grok-4.7"], "efforts": ["low", "medium", "high"], "scope": "all_products", "floor": 1, "slots": 4},
+    "devin": {"provider": "acpRegistry_devin", "effort_option": "thought_level", "vendors": ["*"], "scope": "included_quota", "floor": 1, "slots": 8}
+  },
+  "host_only": {
+    "gui": ["claude", "codex"],
+    "form": ["claude", "codex"],
+    "signed-in-chrome": ["claude", "codex"],
+    "image": ["codex"],
+    "connector": ["claude"]
+  },
+  "tier_floor": {
+    "easy": {"aa": 24, "frontiercode": 24},
+    "medium": {"aa": 40, "frontiercode": 38},
+    "hard": {"aa": 54, "frontiercode": 43},
+    "top": {"aa": 61}
+  },
+  "cost_cap": {"easy": 0.6, "medium": 1.5, "hard": 2.0},
+  "effort": {"easy": "low", "medium": "medium", "hard": "high", "top": "high"},
+  "effort_cap": {"claude-fable": "high", "gpt-astra": "high", "gemini-carbon": "high", "gemini-argon": "high", "*": "xhigh"},
+  "writing_lines": ["gpt-astra", "claude-opus", "claude-fable", "gemini-neon", "claude-sonnet"],
+  "min_runway_seconds": 7200,
+  "memory": {"min_free_percent": 25, "gb_per_task": 1.0},
+  "max_tasks": 12
+}

@@ -36,7 +36,7 @@ cd t3-code-orchestrator
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Done when stdout prints `Linked 15 commands in <home>/.local/bin and initialized 8 config files in <home>/.config/t3-orchestrator.` and exits `0`.
+Done when stdout prints `Linked 16 commands in <home>/.local/bin and initialized 8 config files in <home>/.config/t3-orchestrator.` and exits `0`.
 
 `install.sh` symlinks `bin/*` into `~/.local/bin`, so keep the clone in place. It skips `first-mate.json` and `hierarchy.json` so placeholder IDs are never adopted. If it exits `1` with `Refusing to overwrite existing commands`, show the conflicting names to your user and ask before passing `--force`.
 

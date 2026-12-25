@@ -25,7 +25,7 @@ class InstallTests(unittest.TestCase):
                 text=True,
                 check=True,
             )
-            self.assertIn("Linked 15 commands", done.stdout)
+            self.assertIn("Linked 16 commands", done.stdout)
             self.assertFalse((home / ".config/t3-orchestrator/hierarchy.json").exists())
             self.assertFalse((home / ".config/t3-orchestrator/first-mate.json").exists())
             self.assertTrue((home / ".config/t3-orchestrator/routing.json").is_file())
@@ -105,7 +105,7 @@ class InstallTests(unittest.TestCase):
                 text=True,
                 check=True,
             )
-            self.assertIn("Linked 15 commands", forced.stdout)
+            self.assertIn("Linked 16 commands", forced.stdout)
             self.assertTrue(existing.is_symlink())
 
 

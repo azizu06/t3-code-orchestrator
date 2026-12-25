@@ -1,0 +1,239 @@
+{
+ "version": 1,
+ "read_on": "2026-12-25",
+ "sources": {
+  "aa": {
+   "name": "Artificial Analysis Intelligence Index",
+   "url": "https://artificialanalysis.ai/leaderboards/models",
+   "measures": "general reasoning, coding and agent work",
+   "caveat": "scores are at the listed effort, not at the effort a task runs with"
+  },
+  "frontiercode": {
+   "name": "FrontierCode 2.0",
+   "url": "https://cognition.com/frontiercode",
+   "measures": "mergeable code changes",
+   "caveat": "published by Cognition, which also makes SWE models; each model runs in its own harness"
+  }
+ },
+ "models": {
+  "claude-fable-5.2": {
+   "aa": {
+    "score": 62,
+    "effort": "max",
+    "usd_per_task": 32.67,
+    "minutes_per_task": 51.6
+   },
+   "frontiercode": {
+    "score": 50.2,
+    "effort": "xhigh",
+    "usd_per_task": 17.73
+   }
+  },
+  "claude-haiku-5.5": {
+   "aa": {
+    "score": 34,
+    "effort": "max",
+    "usd_per_task": 2.28,
+    "minutes_per_task": 18.2
+   },
+   "frontiercode": {
+    "score": 28.9,
+    "effort": "max",
+    "usd_per_task": 0.37
+   }
+  },
+  "claude-opus-5.6": {
+   "aa": {
+    "score": 65,
+    "effort": "max",
+    "usd_per_task": 11.54,
+    "minutes_per_task": 26.5
+   },
+   "frontiercode": {
+    "score": 57.6,
+    "effort": "xhigh",
+    "usd_per_task": 3.12
+   }
+  },
+  "claude-sonnet-5.6": {
+   "aa": {
+    "score": 59,
+    "effort": "max",
+    "usd_per_task": 7.96,
+    "minutes_per_task": 22.0
+   },
+   "frontiercode": {
+    "score": 52.1,
+    "effort": "xhigh",
+    "usd_per_task": 1.61
+   }
+  },
+  "deepseek-v4.1-flash-1214": {
+   "aa": {
+    "score": 40,
+    "effort": "max",
+    "usd_per_task": 1.17,
+    "minutes_per_task": 22.9
+   },
+   "frontiercode": {
+    "score": 30.0,
+    "effort": "max",
+    "usd_per_task": 0.56
+   }
+  },
+  "gemini-4-carbon": {
+   "aa": {
+    "score": 55,
+    "effort": "high",
+    "usd_per_task": 8.75,
+    "minutes_per_task": 28.4
+   },
+   "frontiercode": {
+    "score": 42.6,
+    "effort": "high",
+    "usd_per_task": 5.06
+   }
+  },
+  "gemini-4-hydrogen": {
+   "aa": {
+    "score": 51,
+    "effort": "xhigh",
+    "usd_per_task": 3.74,
+    "minutes_per_task": 13.9
+   },
+   "frontiercode": {
+    "score": 38.9,
+    "effort": "xhigh",
+    "usd_per_task": 4.95
+   }
+  },
+  "gemini-4-neon": {
+   "aa": {
+    "score": 59,
+    "effort": "xhigh",
+    "usd_per_task": 7.54,
+    "minutes_per_task": 20.7
+   },
+   "frontiercode": {
+    "score": 46.2,
+    "effort": "high",
+    "usd_per_task": 4.38
+   }
+  },
+  "gemini-helium": {
+   "aa": {
+    "score": 55,
+    "effort": "xhigh",
+    "usd_per_task": 3.8,
+    "minutes_per_task": 12.0
+   },
+   "frontiercode": {
+    "score": 37.0,
+    "effort": "xhigh",
+    "usd_per_task": 1.24
+   }
+  },
+  "glm-5.3-flash": {
+   "aa": {
+    "score": 26,
+    "effort": "max",
+    "usd_per_task": 0.81,
+    "minutes_per_task": 37.1
+   }
+  },
+  "glm-5.4": {
+   "aa": {
+    "score": 37,
+    "effort": "max",
+    "usd_per_task": 6.57,
+    "minutes_per_task": 15.9
+   }
+  },
+  "gpt-6-luna": {
+   "aa": {
+    "score": 24,
+    "effort": "max",
+    "usd_per_task": 0.27,
+    "minutes_per_task": 11.1
+   },
+   "frontiercode": {
+    "score": 22.7,
+    "effort": "max",
+    "usd_per_task": 0.17
+   }
+  },
+  "gpt-6.1-terra": {
+   "aa": {
+    "score": 47,
+    "effort": "max",
+    "usd_per_task": 1.08,
+    "minutes_per_task": 17.2
+   }
+  },
+  "gpt-6.2-sol": {
+   "aa": {
+    "score": 54,
+    "effort": "max",
+    "usd_per_task": 1.14,
+    "minutes_per_task": 11.7
+   },
+   "frontiercode": {
+    "score": 43.8,
+    "effort": "max",
+    "usd_per_task": 1.29
+   }
+  },
+  "gpt-6.3-astra": {
+   "aa": {
+    "score": 61,
+    "effort": "max",
+    "usd_per_task": 8.71,
+    "minutes_per_task": 18.6
+   },
+   "frontiercode": {
+    "score": 44.1,
+    "effort": "max",
+    "usd_per_task": 4.56
+   }
+  },
+  "grok-4.7": {
+   "aa": {
+    "score": 34,
+    "effort": "xhigh",
+    "usd_per_task": 16.07,
+    "minutes_per_task": 32.4
+   },
+   "frontiercode": {
+    "score": 28.9,
+    "effort": "xhigh"
+   }
+  },
+  "kimi-k3.1-pro": {
+   "aa": {
+    "score": 43,
+    "effort": "max",
+    "usd_per_task": 4.55,
+    "minutes_per_task": 40.8
+   },
+   "frontiercode": {
+    "score": 19.9,
+    "effort": "max",
+    "usd_per_task": 3.03
+   }
+  },
+  "swe-2-flash": {
+   "frontiercode": {
+    "score": 24.0,
+    "effort": "max",
+    "usd_per_task": 0.2
+   }
+  },
+  "swe-2.1": {
+   "frontiercode": {
+    "score": 41.3,
+    "effort": "max",
+    "usd_per_task": 4.44
+   }
+  }
+ }
+}
