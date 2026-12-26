@@ -21,6 +21,10 @@ HUB = "mcp:00000000-0000-4000-8000-000000000001"
 MATE = "mcp:launch:" + "1" * 64
 CREW = "thread:delegated-task:command%3Amcp%3Ax%3Adelegate-task%3Ay"
 SHELL = {"tool_name": "Bash", "tool_input": {"command": "git log --oneline"}}
+SEND = {
+    "tool_name": "mcp__t3-code__t3_thread_send",
+    "tool_input": {"threadId": MATE, "mode": "queue", "message": "Update the docs"},
+}
 
 
 class HubGuardTests(unittest.TestCase):
@@ -126,6 +130,57 @@ class HubGuardTests(unittest.TestCase):
         )
         for event in events * 2:
             self.assertEqual(self.call(event), ("pass", ""), event)
+
+    def test_hub_queue_requires_a_dependency(self):
+        kind, text = self.call(SEND)
+        self.assertEqual(kind, "deny")
+        self.assertIn("delegate_task", text)
+        self.assertIn("WAITS-BECAUSE:", text)
+        for message in ("Update the docs\nWAITS-BECAUSE:  ", "Update the docs (WAITS-BECAUSE: draft)"):
+            with self.subTest(message=message):
+                args = {**SEND["tool_input"], "message": message}
+                self.assertEqual(self.call({**SEND, "tool_input": args})[0], "deny")
+
+    def test_hub_queue_with_a_dependency_is_allowed(self):
+        args = {**SEND["tool_input"], "message": "Update the docs\nWAITS-BECAUSE: needs the API review result"}
+        self.assertEqual(self.call({**SEND, "tool_input": args}), ("pass", ""))
+
+    def test_hub_non_queue_modes_are_allowed(self):
+        for mode in ("auto", "steer", "restart"):
+            with self.subTest(mode=mode):
+                args = {**SEND["tool_input"], "mode": mode}
+                self.assertEqual(self.call({**SEND, "tool_input": args}), ("pass", ""))
+
+    def test_queue_rule_leaves_other_threads_and_native_children_alone(self):
+        self.assertEqual(self.call(SEND, MATE), ("pass", ""))
+        self.assertEqual(self.call({**SEND, "agent_id": "native-child"}), ("pass", ""))
+
+    def test_malformed_queue_input_is_allowed(self):
+        self.assertEqual(self.call({**SEND, "tool_input": "{broken"}), ("pass", ""))
+        self.assertEqual(self.call({**SEND, "tool_input": {**SEND["tool_input"], "message": []}}), ("pass", ""))
+
+    def test_queued_result_adds_non_blocking_context(self):
+        event = {
+            **SEND,
+            "hook_event_name": "PostToolUse",
+            "tool_input": {**SEND["tool_input"], "mode": "auto"},
+            "tool_response": [{"type": "text", "text": '{"delivery":"queued"}'}],
+        }
+        with patch.dict(os.environ, {"T3CODE_THREAD_ID": HUB}):
+            result = guard.hub_hook(event)
+        output = (result or {}).get("hookSpecificOutput", {})
+        self.assertEqual(output.get("hookEventName"), "PostToolUse")
+        self.assertNotIn("permissionDecision", output)
+        self.assertIn("delegate_task", output["additionalContext"])
+        self.assertIn("WAITS-BECAUSE:", output["additionalContext"])
+        self.assertEqual(self.call(event, MATE), ("pass", ""))
+        self.assertEqual(self.call({**event, "tool_name": "mcp__t3-code__t3_thread_read"}), ("pass", ""))
+        for response in ({"delivery": "queued"}, {"structuredContent": {"delivery": "queued"}}):
+            with self.subTest(response=response):
+                self.assertEqual(self.call({**event, "tool_response": response})[0], "warn")
+        for response in ('{"delivery":"steered"}', '{broken', '{"message":"queued"}'):
+            with self.subTest(response=response):
+                self.assertEqual(self.call({**event, "tool_response": response}), ("pass", ""))
 
     def test_hands_on_surfaces_are_counted(self):
         for name, args in (

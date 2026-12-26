@@ -1,4 +1,4 @@
-"""Hub dispatch budget and long-sleep refusal for T3 pre-tool events."""
+"""Hub dispatch safeguards and long-sleep refusal for T3 tool events."""
 from __future__ import annotations
 
 from contextlib import closing
@@ -47,6 +47,11 @@ NUMBER = r"(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d+)?"
 CODE_SLEEP = re.compile(rf"\bsleep\(\s*(?:delay\s*=\s*)?({NUMBER}(?:\s*\*\s*{NUMBER})*)\s*[,)]")
 TIMER_TOOL = re.compile(r"(?:^|[_. ])(?:schedule|schedulewakeup|sleep|timer|wait|wait_agent)$", re.I)
 TIMER_KEY = re.compile(r"(?:duration|delay|timeout)?(?:(?P<ms>ms|milliseconds)|seconds)")
+WAIT_REASON = "WAITS-BECAUSE:"
+QUEUE_ADVICE = (
+    f"Start a separate delegate_task now, or resend with a {WAIT_REASON} line "
+    "naming the needed result, file, tab or live system."
+)
 
 
 def budget(policy):
@@ -58,6 +63,15 @@ def budget(policy):
     return None
 
 
+def object_arg(value):
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return None
+    return value if isinstance(value, dict) else None
+
+
 def unwrap(name, args):
     """Name the tool behind an MCP or T3 tool_call wrapper."""
     for _ in range(3):
@@ -67,14 +81,38 @@ def unwrap(name, args):
             name = str(args.get("name") or args.get("tool_name") or "")
         else:
             break
-        args = args.get("arguments")
-        if isinstance(args, str):
-            try:
-                args = json.loads(args)
-            except ValueError:
-                args = {}
-        args = args if isinstance(args, dict) else {}
+        args = object_arg(args.get("arguments")) or {}
     return name, args
+
+
+def queued_response(raw):
+    """Read the delivery field from a direct result or an MCP response."""
+    result = object_arg(raw)
+    if result is not None:
+        if "structuredContent" in result:
+            return (object_arg(result["structuredContent"]) or {}).get("delivery") == "queued"
+        if "delivery" in result:
+            return result["delivery"] == "queued"
+        raw = result.get("content")
+    return isinstance(raw, list) and any(
+        (object_arg(block.get("text")) or {}).get("delivery") == "queued"
+        for block in raw
+        if isinstance(block, dict) and block.get("type") == "text"
+    )
+
+
+def check_send(args, caller, phase, response, *, nested=False):
+    """Require a dependency on explicit Hub queues and advise on queued deliveries."""
+    if nested or not caller or caller != load_hierarchy()[0]["hub"]:
+        return [], []
+    if phase == "PostToolUse" and queued_response(response):
+        return [], [f"Delivery was queued. For future sends: {QUEUE_ADVICE}"]
+    message = args.get("message")
+    if phase != "PreToolUse" or args.get("mode") != "queue" or not isinstance(message, str):
+        return [], []
+    if any(line.startswith(WAIT_REASON) and line[len(WAIT_REASON) :].strip() for line in message.splitlines()):
+        return [], []
+    return [QUEUE_ADVICE], []
 
 
 def command_of(args):

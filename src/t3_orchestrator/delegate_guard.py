@@ -14,11 +14,13 @@ import time
 
 from t3_orchestrator import hub_guard, plan_failover
 from t3_orchestrator.config import config_dir, state_dir, t3_db_path
+from t3_orchestrator.hub_guard import object_arg
 from t3_orchestrator.provider_cli import quota_command
 from t3_orchestrator.shell_scan import shell_commands
 
 SERVER = r"t3(?:[-_]code(?:_direct)?)?"
 DIRECT = re.compile(rf"mcp__{SERVER}__(delegate_task|tool_call)")
+THREAD_SEND = re.compile(rf"(?:mcp__{SERVER}__|MCP:)?t3_thread_send")
 TERMINAL = {"Bash", "Shell", "exec", "exec_command"}
 PROVIDERS = {
     "claudeAgent": ("claudeAgent", "claude", "effort"),
@@ -68,15 +70,6 @@ class Call:
     args: dict
     surface: str
     certain: bool
-
-
-def object_arg(value):
-    if isinstance(value, str):
-        try:
-            value = json.loads(value)
-        except ValueError:
-            return None
-    return value if isinstance(value, dict) else None
 
 
 def wrapped(args, surface, certain):
@@ -394,7 +387,7 @@ def hook(event, scanner=shell_commands, *, codex_session_fallback=True, cfg_dir:
 
 
 def hub_hook(event, *, codex_session_fallback=False, cfg_dir: Path | None = None):
-    """Apply the Hub dispatch budget and the sleep limit; unreadable state never blocks a call."""
+    """Apply the Hub dispatch and wait rules; unreadable state never blocks a call."""
     try:
         cfg = cfg_dir or guard_config_dir()
         name = event.get("tool_name", event.get("toolName"))
@@ -404,9 +397,15 @@ def hub_hook(event, *, codex_session_fallback=False, cfg_dir: Path | None = None
         if not caller and codex_session_fallback:
             caller = codex_caller(event.get("session_id"))
         args = object_arg(event.get("tool_input", event.get("toolInput"))) or {}
-        blocks, notes = hub_guard.check(
-            name, args, caller, load_policy(), guard_state_dir(), nested=bool(event.get("agent_id"))
-        )
+        nested = bool(event.get("agent_id"))
+        phase = event.get("hook_event_name", "PreToolUse")
+        tool, tool_args = hub_guard.unwrap(name, args)
+        if THREAD_SEND.fullmatch(tool):
+            blocks, notes = hub_guard.check_send(tool_args, caller, phase, event.get("tool_response"), nested=nested)
+        elif phase == "PreToolUse":
+            blocks, notes = hub_guard.check(name, args, caller, load_policy(), guard_state_dir(), nested=nested)
+        else:
+            return None
     except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error):
         return None
     if not blocks and not notes:
@@ -414,7 +413,7 @@ def hub_hook(event, *, codex_session_fallback=False, cfg_dir: Path | None = None
     if (cfg / "advisory").exists():
         blocks, notes = [], blocks + notes
     record("hub-guard", "deny" if blocks else "advisory")
-    output = {"hookEventName": "PreToolUse"}
+    output = {"hookEventName": phase}
     if blocks:
         output.update(permissionDecision="deny", permissionDecisionReason="[T3 hub guard] " + "; ".join(blocks))
     else:

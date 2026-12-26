@@ -23,6 +23,7 @@ When `opt_ins.hooks_enabled` is `true` in `first-mate.json`, `first-mate doctor`
 ```
 
 - **Hub budget.** In the thread named `hub` in `hierarchy.json`, it counts shell commands, file edits, browser and GUI calls since the last message a person typed. Dispatch, thread reads, file reads, `first-mate`, `mate-*`, `quota-axi` and `agent-route` are free. From call 5 it warns and names the Second Mate that owns the work. After call 12 it blocks.
+- **Hub queue.** A `t3_thread_send` with `mode: "queue"` requires a `WAITS-BECAUSE:` line naming the result, file, tab or live system it depends on. Start a separate `delegate_task` for independent work. To get a reminder when a send returns `delivery: "queued"`, also register the same command under `PostToolUse` with a matcher for the T3 send tool, such as `mcp__t3-code__t3_thread_send`.
 - **Override.** `t3-delegate-guard --hub-override "<reason>"` logs the reason to `t3-delegate-guard/hub-overrides.jsonl` in the state directory and allows 12 more calls until the next user message. If the log cannot be written, it allows none.
 - **Sleep limit.** In every T3 thread it rejects a single in-turn wait over 600 seconds, such as `sleep 43200`, a Python `time.sleep`, or a sleep or `wait_agent` tool call. Use T3's `schedule_task` or a completion wake.
 - **Everyone else.** Second Mates, Crew Mates and native subagents have no call budget.
